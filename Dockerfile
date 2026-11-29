@@ -1,5 +1,5 @@
 # Built and pushed by brick-cicd-config's build-image Jenkins job (a
-# reproducible rootless BuildKit build on brick2000): IMAGE=whitepatrick/overwatch, REF=<full commit>, TAG=<version>.
+# reproducible rootless BuildKit build on bricktop, multi-arch): IMAGE=whitepatrick/overwatch, REF=<full commit>, TAG=<version>.
 #
 # One image, three roles (k8s_config/): `scan`, `wifi` and `web`. The base image is
 # pinned by digest and dependencies come from poetry.lock. Bump the base

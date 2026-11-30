@@ -1,5 +1,7 @@
-# The scanner: one pod, on the node whose radio should listen (brick666, next
-# to the Wi-Fi watch's wlmon0). It's a place, not a replica, so there's exactly one and a
+# The scanner: one pod, on the node whose radio should listen. brick666, next
+# to the Wi-Fi watch's wlmon0, is off until its new board (2026-11-29), so it's
+# bricktop's onboard Bluetooth (hci0) until then; put it back on brick666 when
+# it rejoins. It's a place, not a replica, so there's exactly one and a
 # rollout stops the old pod before starting the new one. It reaches the host's
 # bluetoothd through the D-Bus system socket and needs no privileges.
 apiVersion: apps/v1
@@ -20,7 +22,10 @@ spec:
         app: overwatch-scanner
     spec:
       nodeSelector:
-        kubernetes.io/hostname: brick666
+        kubernetes.io/hostname: bricktop
+      # bricktop (amd64) is tainted chuck.io/amd64; the image is multi-arch.
+      tolerations:
+      - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

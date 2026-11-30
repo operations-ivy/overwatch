@@ -1,6 +1,8 @@
 # The Wi-Fi watch: on whichever node has the monitor-mode dongle plugged in
-# (NFD's wifi-monitor label, brick-k8s-config nfd/; brick666 today), so it
-# follows the dongle if it moves. It needs the host's network namespace to
+# (NFD's wifi-monitor label, brick-k8s-config nfd/; brick666 and bricktop), so
+# it follows the dongle if it moves. Two radios duplicate the work and the web
+# reads one at a time through the Service, so with both up the page can
+# flicker between them until #26 shares the band. It needs the host's network namespace to
 # reach wlmon0, and root with only NET_ADMIN (monitor mode, channel hops) and
 # NET_RAW (reading frames). Its port is on the host, so it isn't 8080.
 apiVersion: apps/v1
@@ -21,6 +23,9 @@ spec:
     spec:
       nodeSelector:
         feature.node.kubernetes.io/wifi-monitor: "true"
+      # bricktop (amd64) is tainted chuck.io/amd64; the image is multi-arch.
+      tolerations:
+      - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       automountServiceAccountToken: false

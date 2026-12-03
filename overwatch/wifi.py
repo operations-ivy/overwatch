@@ -19,7 +19,10 @@ file mounted from a SealedSecret, `OVERWATCH_WIFI_HOME`; nothing about them
 is in this repo or on the page, which shows each network by its `name` only.
 Without the file there's no twin detection. The dongle spends about 60% of
 its time on the house's channels and hops the rest of the band in between
-(`OVERWATCH_WIFI_HOME_SHARE`, 0.6).
+(`OVERWATCH_WIFI_HOME_SHARE`, 0.6). A house access point that DFS moves to a
+channel outside its list is followed: once it has been heard only there for
+`follow_seconds`, that channel joins the dwell until it's back on a listed one
+(the list itself, and so the twin check, doesn't change).
 
 Privacy, as on the Bluetooth side: addresses never leave this process
 (access points are numbered on the page, through a per-start salted hash),
@@ -39,6 +42,7 @@ import subprocess
 import threading
 import time
 from collections import Counter, deque
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import brick_observe
@@ -305,6 +309,9 @@ class WifiWatch:
         spray_seconds: float = 12,
         gone_seconds: float = 120,
         overlap_seconds: float = 60,
+        # A house AP heard only on an unlisted channel this long is followed
+        # there: the hop schedule dwells on it (#31).
+        follow_seconds: float = 120,
         near_dbm: int = -60,
         known: dict[str, dict] | None = None,
     ):
@@ -326,9 +333,11 @@ class WifiWatch:
         # the other channel's first beacon, within this long. A router that
         # moved (a restart, DFS) went quiet on the old channel first.
         self.overlap_seconds = overlap_seconds
+        self.follow_seconds = follow_seconds
         self._home_last: dict[str, float] = {}  # BSSID -> last heard on a house channel
         self._off: dict[tuple[str, int], list[float]] = {}  # (BSSID, channel) -> [first, last]
-        self.moved: dict[str, tuple[str, int, float]] = {}  # hashed BSSID -> (network, channel, last)
+        # hashed BSSID -> (network, channel, last heard there, first heard there)
+        self.moved: dict[str, tuple[str, int, float, float]] = {}
         self.salt = os.urandom(16)
         self.threats: dict[tuple[str, str], Threat] = {}
         self.alerts: list[dict] = []  # newest last, kept 30 minutes
@@ -351,8 +360,20 @@ class WifiWatch:
     def _number(self, key: str) -> int:
         return self._numbers.setdefault(key, len(self._numbers) + 1)
 
-    def home_channels(self) -> list[int]:
-        return sorted({c for n in self.home for c in n.channels})
+    def home_channels(self, now: float | None = None) -> list[int]:
+        """Where the dongle dwells: the listed channels and the followed ones."""
+        return sorted({c for n in self.home for c in n.channels} | self.followed(now))
+
+    def followed(self, now: float | None = None) -> set[int]:
+        """Channels house APs moved to: heard only there for follow_seconds,
+        and still heard there."""
+        now = time.time() if now is None else now
+        with self._lock:
+            return {
+                channel
+                for _, channel, last, first in self.moved.values()
+                if last - first >= self.follow_seconds and now - last <= self.gone_seconds
+            }
 
     def _network(self, bssid: str) -> Network | None:
         return next((n for n in self.home if bssid in n.bssids), None)
@@ -514,7 +535,7 @@ class WifiWatch:
                 last_home = self._home_last.get(f.bssid)
                 if last_home is None or last_home < seen[0] or now - last_home > self.overlap_seconds:
                     # Moved, not doubled: news for the page, not an alert.
-                    self.moved[self._key(f.bssid)] = (home.name, on, now)
+                    self.moved[self._key(f.bssid)] = (home.name, on, now, seen[0])
                     continue
                 channels = ", ".join(str(c) for c in sorted(home.channels))
                 reason, confidence = (
@@ -553,9 +574,12 @@ class WifiWatch:
                      for m, t in self.friends.items()),
                     key=lambda f: f["name"],
                 ),
-                # A house network heard only on a channel outside its list:
-                # update overwatch-wifi-home's channels.
-                "moved": sorted({(name, ch) for name, ch, _ in self.moved.values()}),
+                # A house network heard only on a channel outside its list.
+                "moved": sorted({(name, ch) for name, ch, _, _ in self.moved.values()}),
+                # The moved channels the dongle now dwells on (#31).
+                "following": sorted(
+                    ch for _, ch, last, first in self.moved.values() if last - first >= self.follow_seconds
+                ),
                 "threats": [
                     {
                         "kind": t.kind,
@@ -579,15 +603,19 @@ class WifiWatch:
             }
 
 
-def schedule(home: list[int], home_share: float = 0.6, cycle: float = 5, peek_seconds: float = 0.25):
+def schedule(home: list[int] | Callable[[], list[int]], home_share: float = 0.6, cycle: float = 5,
+             peek_seconds: float = 0.25):
     """Channel hops forever: each `cycle` seconds, `home_share` of it across
     the house's channels and the rest on other channels, `peek_seconds` each
     (at 0.6, 8 of them a cycle: the whole band in about 25 s). With no house
-    channels it hops the whole band evenly."""
-    others = [c for c in CHANNELS_24 + CHANNELS_5 if c not in home]
+    channels it hops the whole band evenly. `home` may be a function, read at
+    the start of every cycle (the watch's, which adds followed channels)."""
+    channels = home if callable(home) else (lambda: home)
     dwell, peek = home_share * cycle, max(1, round((1 - home_share) * cycle / peek_seconds))
     i = 0
     while True:
+        home = channels()
+        others = [c for c in CHANNELS_24 + CHANNELS_5 if c not in home]
         if home:
             for c in home:
                 yield c, dwell / len(home)
@@ -611,7 +639,7 @@ def monitor_mode(iface: str) -> None:
 
 def hop_forever(watch: WifiWatch, iface: str, home_share: float = 0.6) -> None:
     bad: set[int] = set()
-    for channel, seconds in schedule(watch.home_channels(), home_share):
+    for channel, seconds in schedule(watch.home_channels, home_share):
         if not watch.scanning:  # not in monitor mode yet, or the dongle's gone
             time.sleep(1)
             continue

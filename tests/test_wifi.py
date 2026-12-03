@@ -319,6 +319,31 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(parse(beacon(HOME_AP, "Castle", channel=11, ht=11)).channel, 11)
         self.assertEqual(parse(beacon(HOME_AP, "Castle", channel=0)).channel, 0)  # neither: the radio's
 
+    def test_a_moved_house_ap_is_followed_after_follow_seconds(self):
+        self.hear(beacon(HOME_AP, "Castle", channel=0, ht=149), 0, channel=149)  # on its listed channel
+        for t in range(100, 400, 20):  # DFS moved it: heard only on 161, in peeks
+            self.hear(beacon(HOME_AP, "Castle", channel=0, ht=161), t, channel=161)
+            if t < 220:
+                self.assertEqual(self.w.home_channels(now=t), [6, 149], t)  # not yet: under 120 s
+        self.assertEqual(self.w.home_channels(now=380), [6, 149, 161])
+        st = self.w.get(now=380)
+        self.assertEqual((st["moved"], st["following"], st["threats"]), ([("home", 161)], [161], []))
+
+    def test_following_ends_when_it_returns_or_goes_quiet(self):
+        for t in range(0, 300, 20):
+            self.hear(beacon(HOME_AP, "Castle", channel=0, ht=161), t, channel=161)
+        self.assertIn(161, self.w.home_channels(now=290))
+        self.assertNotIn(161, self.w.home_channels(now=290 + 121))  # not heard for gone_seconds
+        self.hear(beacon(HOME_AP, "Castle", channel=0, ht=161), 420, channel=161)
+        self.hear(beacon(HOME_AP, "Castle", channel=0, ht=149), 425, channel=149)  # back on its list
+        self.assertEqual(self.w.home_channels(now=426), [6, 149])
+
+    def test_following_doesnt_change_the_twin_check(self):
+        for t in range(0, 300, 20):  # moved to 161 and followed
+            self.hear(beacon(HOME_AP, "Castle", channel=0, ht=161), t, channel=161)
+        self.hear(beacon(OTHER_AP, "Castle"), 300)  # the house's name from someone else
+        self.assertEqual(self.kinds(300), [("twin", "high")])
+
     def test_karma_answers_for_many_networks(self):
         for i, ssid in enumerate(["Starbucks", "Airport", "attwifi", "xfinitywifi"]):
             self.hear(beacon(OTHER_AP, ssid, subtype=PROBE_RESP), i)
@@ -382,6 +407,16 @@ class HomeAndScheduleTests(unittest.TestCase):
         self.assertAlmostEqual(home / sum(s for _, s in hops), 0.6, places=2)
         others = {c for c, _ in hops if c not in (6, 149)}
         self.assertEqual(len(others), 13 + 25 - 2)  # every other channel gets a look
+
+    def test_the_house_channels_are_read_every_cycle(self):
+        home = [6]
+        hops = schedule(lambda: home, home_share=0.6)
+        first = list(itertools.islice(hops, 9))  # one cycle: 6, then 8 peeks
+        self.assertEqual(first[0][0], 6)
+        home = [6, 161]  # a channel followed mid-cycle
+        second = list(itertools.islice(hops, 10))  # the next cycle: 6, 161, then 8 peeks
+        self.assertEqual([c for c, _ in second[:2]], [6, 161])
+        self.assertNotIn(161, [c for c, _ in second[2:]])  # no longer peeked at
 
     def test_no_house_channels_hops_evenly(self):
         hops = list(itertools.islice(schedule([]), 38))

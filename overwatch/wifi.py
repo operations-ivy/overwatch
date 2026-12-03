@@ -44,6 +44,7 @@ import time
 from collections import Counter, deque
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import brick_observe
 
@@ -200,6 +201,15 @@ def parse(frame: bytes) -> Frame | None:
     return f
 
 
+class Moved(NamedTuple):
+    """A house BSSID heard only on a channel outside its list."""
+
+    network: str
+    channel: int
+    last: float  # last heard there
+    first: float  # first heard there, in this stretch
+
+
 @dataclass
 class Network:
     name: str
@@ -336,8 +346,7 @@ class WifiWatch:
         self.follow_seconds = follow_seconds
         self._home_last: dict[str, float] = {}  # BSSID -> last heard on a house channel
         self._off: dict[tuple[str, int], list[float]] = {}  # (BSSID, channel) -> [first, last]
-        # hashed BSSID -> (network, channel, last heard there, first heard there)
-        self.moved: dict[str, tuple[str, int, float, float]] = {}
+        self.moved: dict[str, Moved] = {}  # hashed BSSID -> where it went
         self.salt = os.urandom(16)
         self.threats: dict[tuple[str, str], Threat] = {}
         self.alerts: list[dict] = []  # newest last, kept 30 minutes
@@ -369,11 +378,14 @@ class WifiWatch:
         and still heard there."""
         now = time.time() if now is None else now
         with self._lock:
-            return {
-                channel
-                for _, channel, last, first in self.moved.values()
-                if last - first >= self.follow_seconds and now - last <= self.gone_seconds
-            }
+            return self._followed(now)
+
+    def _followed(self, now: float) -> set[int]:  # under _lock
+        return {
+            m.channel
+            for m in self.moved.values()
+            if m.last - m.first >= self.follow_seconds and now - m.last <= self.gone_seconds
+        }
 
     def _network(self, bssid: str) -> Network | None:
         return next((n for n in self.home if bssid in n.bssids), None)
@@ -535,7 +547,7 @@ class WifiWatch:
                 last_home = self._home_last.get(f.bssid)
                 if last_home is None or last_home < seen[0] or now - last_home > self.overlap_seconds:
                     # Moved, not doubled: news for the page, not an alert.
-                    self.moved[self._key(f.bssid)] = (home.name, on, now, seen[0])
+                    self.moved[self._key(f.bssid)] = Moved(home.name, on, now, seen[0])
                     continue
                 channels = ", ".join(str(c) for c in sorted(home.channels))
                 reason, confidence = (
@@ -559,7 +571,7 @@ class WifiWatch:
                 del self.threats[k]
             for k in [k for k, t in self.aps.items() if now - t > self.gone_seconds]:
                 del self.aps[k]
-            for k in [k for k, m in self.moved.items() if now - m[2] > self.gone_seconds]:
+            for k in [k for k, m in self.moved.items() if now - m.last > self.gone_seconds]:
                 del self.moved[k]
             self.alerts = [a for a in self.alerts if now - a["at"] < 1800]
             for k in [k for k, t in self.friends.items() if now - t > self.friend_seconds]:
@@ -575,11 +587,9 @@ class WifiWatch:
                     key=lambda f: f["name"],
                 ),
                 # A house network heard only on a channel outside its list.
-                "moved": sorted({(name, ch) for name, ch, _, _ in self.moved.values()}),
+                "moved": sorted({(m.network, m.channel) for m in self.moved.values()}),
                 # The moved channels the dongle now dwells on (#31).
-                "following": sorted(
-                    ch for _, ch, last, first in self.moved.values() if last - first >= self.follow_seconds
-                ),
+                "following": sorted(self._followed(now)),
                 "threats": [
                     {
                         "kind": t.kind,
@@ -610,15 +620,15 @@ def schedule(home: list[int] | Callable[[], list[int]], home_share: float = 0.6,
     (at 0.6, 8 of them a cycle: the whole band in about 25 s). With no house
     channels it hops the whole band evenly. `home` may be a function, read at
     the start of every cycle (the watch's, which adds followed channels)."""
-    channels = home if callable(home) else (lambda: home)
+    house = home if callable(home) else (lambda: home)
     dwell, peek = home_share * cycle, max(1, round((1 - home_share) * cycle / peek_seconds))
     i = 0
     while True:
-        home = channels()
-        others = [c for c in CHANNELS_24 + CHANNELS_5 if c not in home]
-        if home:
-            for c in home:
-                yield c, dwell / len(home)
+        current = house()
+        others = [c for c in CHANNELS_24 + CHANNELS_5 if c not in current]
+        if current:
+            for c in current:
+                yield c, dwell / len(current)
             for _ in range(peek):
                 yield others[i % len(others)], peek_seconds
                 i += 1

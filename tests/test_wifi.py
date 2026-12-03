@@ -321,10 +321,12 @@ class WatchTests(unittest.TestCase):
 
     def test_a_moved_house_ap_is_followed_after_follow_seconds(self):
         self.hear(beacon(HOME_AP, "Castle", channel=0, ht=149), 0, channel=149)  # on its listed channel
-        for t in range(100, 400, 20):  # DFS moved it: heard only on 161, in peeks
+        for t in range(100, 220, 20):  # DFS moved it: heard only on 161, in peeks
             self.hear(beacon(HOME_AP, "Castle", channel=0, ht=161), t, channel=161)
-            if t < 220:
-                self.assertEqual(self.w.home_channels(now=t), [6, 149], t)  # not yet: under 120 s
+        self.assertEqual(self.w.home_channels(now=200), [6, 149])  # not yet: 100 s of the 120
+        self.assertEqual(self.w.get(now=200)["following"], [])
+        for t in range(220, 400, 20):
+            self.hear(beacon(HOME_AP, "Castle", channel=0, ht=161), t, channel=161)
         self.assertEqual(self.w.home_channels(now=380), [6, 149, 161])
         st = self.w.get(now=380)
         self.assertEqual((st["moved"], st["following"], st["threats"]), ([("home", 161)], [161], []))
@@ -334,6 +336,7 @@ class WatchTests(unittest.TestCase):
             self.hear(beacon(HOME_AP, "Castle", channel=0, ht=161), t, channel=161)
         self.assertIn(161, self.w.home_channels(now=290))
         self.assertNotIn(161, self.w.home_channels(now=290 + 121))  # not heard for gone_seconds
+        self.assertEqual(self.w.get(now=290 + 121)["following"], [])
         self.hear(beacon(HOME_AP, "Castle", channel=0, ht=161), 420, channel=161)
         self.hear(beacon(HOME_AP, "Castle", channel=0, ht=149), 425, channel=149)  # back on its list
         self.assertEqual(self.w.home_channels(now=426), [6, 149])

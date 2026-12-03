@@ -39,9 +39,17 @@ def mgmt(subtype: int, receiver: str, transmitter: str, bssid: str, body: bytes 
     return bytes([subtype << 4, 0]) + b"\x00\x00" + b(receiver) + b(transmitter) + b(bssid) + b"\x00\x00" + body
 
 
-def beacon(bssid: str, ssid: str, rsn: bytes | None = WPA2_RSN, channel: int = 6, subtype: int = BEACON) -> bytes:
+def beacon(bssid: str, ssid: str, rsn: bytes | None = WPA2_RSN, channel: int = 6, subtype: int = BEACON,
+           ht: int | None = None) -> bytes:
+    """A beacon. `channel` goes in the DS Parameter Set; channel=0 leaves it out,
+    as 5 GHz access points do. `ht` adds an HT Operation element with that
+    primary channel."""
     capability = 0x0411 if rsn else 0x0401
-    body = bytes(8) + struct.pack("<HH", 100, capability) + ie(0, ssid.encode()) + ie(3, bytes([channel]))
+    body = bytes(8) + struct.pack("<HH", 100, capability) + ie(0, ssid.encode())
+    if channel:
+        body += ie(3, bytes([channel]))
+    if ht is not None:
+        body += ie(61, bytes([ht]) + bytes(21))
     if rsn:
         body += ie(48, rsn)
     return mgmt(subtype, "ff:ff:ff:ff:ff:ff", bssid, bssid, body)
@@ -285,6 +293,31 @@ class WatchTests(unittest.TestCase):
         for t in range(101, 300):  # a channel switch: 1 from now on
             self.hear(beacon(HOME_AP, "Castle", channel=1), t, channel=1)
         self.assertEqual(self.kinds(300), [])
+
+    def test_a_5ghz_house_ap_stamped_with_a_house_channel_isnt_a_twin(self):
+        # The 2026-12-03 false positives: the house's 5 GHz AP moved to 161 and
+        # sends no DS Parameter Set, only HT Operation. Now and then the radio
+        # stamps one of its beacons with a house channel (the hop to the next
+        # channel), which made it "still on its own" and the next 161 beacon a
+        # twin. The AP's own HT Operation says 161 every time.
+        for t in range(0, 600, 2):
+            on = 6 if t % 50 == 0 else 161  # every 50 s, a beacon stamped with house channel 6
+            self.hear(beacon(HOME_AP, "Castle", channel=0, ht=161), t, channel=on)
+        st = self.w.get(now=600)
+        self.assertEqual((st["threats"], st["alerts"]), ([], []))
+        self.assertEqual(st["moved"], [("home", 161)])
+
+    def test_a_5ghz_twin_announcing_another_channel_is_still_caught(self):
+        self.hear(beacon(HOME_AP, "Castle", channel=0, ht=149), 5, channel=149)  # the real one, on 149
+        self.hear(beacon(HOME_AP, "Castle", channel=0, ht=161), 10, channel=161)  # a copy appears
+        self.hear(beacon(HOME_AP, "Castle", channel=0, ht=149), 12, channel=149)  # the real one carries on
+        self.hear(beacon(HOME_AP, "Castle", channel=0, ht=161), 14, channel=161)
+        self.assertEqual(self.kinds(14), [("twin", "medium")])
+
+    def test_parse_reads_the_ht_primary_channel_without_a_ds_set(self):
+        self.assertEqual(parse(beacon(HOME_AP, "Castle", channel=0, ht=161)).channel, 161)
+        self.assertEqual(parse(beacon(HOME_AP, "Castle", channel=11, ht=11)).channel, 11)
+        self.assertEqual(parse(beacon(HOME_AP, "Castle", channel=0)).channel, 0)  # neither: the radio's
 
     def test_karma_answers_for_many_networks(self):
         for i, ssid in enumerate(["Starbucks", "Airport", "attwifi", "xfinitywifi"]):

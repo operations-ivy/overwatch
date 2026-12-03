@@ -24,4 +24,4 @@ resources:
 
 images:
   - name: whitepatrick/overwatch
-    newTag: 0.8.9
+    newTag: 0.8.10

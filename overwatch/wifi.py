@@ -156,7 +156,10 @@ class Frame:
     bssid: str
     ssid: str | None = None
     security: str | None = None
-    channel: int = 0  # from the DS parameter set: the channel the AP says it's on
+    # The channel the AP says it's on: the DS Parameter Set (2.4 GHz), else the
+    # HT Operation element's primary channel (5 GHz APs often send no DS set).
+    # 0: it said neither, and the radio's channel stands in.
+    channel: int = 0
     retry: bool = False  # the frame-control retry bit: a resend, not a fresh frame
     reason: int | None = None  # deauth/disassoc reason code (802.11 §9.4.1.7)
 
@@ -185,6 +188,11 @@ def parse(frame: bytes) -> Frame | None:
         f.security = security(capability, ies)
         if ies.get(3) and ies[3][0]:
             f.channel = ies[3][0][0]
+        elif ies.get(61) and ies[61][0]:
+            # Without this a 5 GHz beacon took the radio's channel, which at a
+            # hop can be the next channel's (a house channel): the house's own
+            # AP then looked doubled, a twin (the 2026-12-03 false positives).
+            f.channel = ies[61][0][0]
     return f
 
 

@@ -171,9 +171,13 @@ def wifi(st: dict) -> dict:
 
 
 def moved_line(st: dict) -> str:
-    """News, not an alert: a house network now on a channel its list lacks."""
-    return " · ".join(f"{name} is on channel {ch}, which isn't in its list: update its channels"
-                      for name, ch in st.get("moved", []))
+    """News, not an alert: a house network now on a channel its list lacks,
+    and whether the watch has followed it there yet (#31)."""
+    following = set(st.get("following", []))
+    return " · ".join(
+        f"{name} moved to channel {ch}: " + ("following it there" if ch in following else "watching where it went")
+        for name, ch in st.get("moved", [])
+    )
 
 
 def upnp(st: dict) -> dict:

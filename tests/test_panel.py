@@ -60,7 +60,12 @@ class WifiPanelTests(unittest.TestCase):
         p = panel.wifi({"scanning": True, "error": "", "channel": 1, "home": ["home"], "aps": 3, "threats": [],
                         "moved": [("home", 116)]})
         self.assertEqual((p["headline"]["severity"], p["headline"]["word"]), (0, "ALL CLEAR"))
-        self.assertEqual(p["headline"]["line"], "home is on channel 116, which isn't in its list: update its channels")
+        self.assertEqual(p["headline"]["line"], "home moved to channel 116: watching where it went")
+
+    def test_a_followed_house_network_says_so(self):
+        p = panel.wifi({"scanning": True, "error": "", "channel": 1, "home": ["home"], "aps": 3, "threats": [],
+                        "moved": [("home", 161)], "following": [161]})
+        self.assertEqual(p["headline"]["line"], "home moved to channel 161: following it there")
 
 
 class UpnpPanelTests(unittest.TestCase):

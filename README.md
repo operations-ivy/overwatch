@@ -46,9 +46,16 @@ management frames:
 | Deauth spray | fresh deauths across 4 or more BSSIDs in a short window (a handshake harvester, e.g. a pwnagotchi) | high |
 
 A house BSSID heard only on a channel outside its list has moved (the router
-restarted, or left a DFS channel for radar): not an alert, but the Wi-Fi
-panel's line says so until `overwatch-wifi-home`'s channels are updated (the
-router moved from 108 to 116 on 2026-10-17 and this rule fired for days).
+restarted, or left a DFS channel for radar; 108 to 116 on 2026-10-17, 116 to
+161 by 2026-12-03): not an alert, and the Wi-Fi panel's line says so. Once it
+has been heard only there for two minutes, the watch follows it (#31): that
+channel joins the house dwell until the BSSID is back on a listed channel or
+goes quiet, so the house's real channel keeps 60% of the listening without
+editing `overwatch-wifi-home`. The list still decides what's expected: a
+followed channel never makes a twin look like the house. A 5 GHz AP's channel
+is the one its HT Operation element announces (5 GHz beacons carry no DS
+Parameter Set), so a frame the radio stamps with another channel at a hop
+doesn't count.
 
 Each one alerts as soon as it's heard; it stays on the page until it's gone
 quiet for two minutes. The house's networks (name, SSID, BSSIDs, security,

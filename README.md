@@ -164,7 +164,7 @@ header shows how long ago the last change was. Trackers advertise every
 
 ## How it runs
 
-One image (`whitepatrick/overwatch`), three roles, in the `overwatch` namespace:
+One image (`whitepatrick/overwatch`), five roles, in the `overwatch` namespace:
 
 - **`overwatch-scanner`**: one pod, pinned to brick666 (with
   `wlmon0`, so both radios share a node; on bricktop's own Bluetooth while
@@ -195,6 +195,18 @@ One image (`whitepatrick/overwatch`), three roles, in the `overwatch` namespace:
   has data. After that, a pod stays ready if the scanner goes away (closed
   connection, or 15 s without its 5 s heartbeat) and the page says "no
   signal". When a web pod goes, browsers reconnect to the other on their own.
+- **`overwatch-bus`**: one pod (`Recreate`, so two never send the same
+  change) that follows every feed as the web pods do and puts each feed's
+  heads-up on Kafka's `notifications` topic, the homelab's notification bus
+  (brick-k8s-config#46, overwatch#33), through the cluster's plain listener:
+  brick9000's board and any other subscriber get it. A headline of severity 2
+  (heads up) fires at `warning`, 3 (a threat or a fault) at `critical`; back
+  under 2 it's resolved. Kind `security.<feed>`, subject `overwatch/<feed>`,
+  source `overwatch`. While firing, a new severity or line is sent again. At
+  start a feed that's clear sends a resolved, so a resolve missed while the
+  pod was away doesn't stay firing; an unreachable feed sends nothing. An
+  event Kafka doesn't take goes again on the feed's next change. Ready once
+  the first feed has answered.
 
 ```
 browser ◀─SSE── Caddy (brick9000) ◀── Traefik ◀── overwatch-web ×2 ◀─SSE── overwatch-scanner ◀─D-Bus── bluetoothd (brick666)
@@ -284,8 +296,10 @@ address or a BSSID:
 - UPnP watch: `overwatch_upnp_*`: router answering, forwards now,
   unexpected forwards now, forwards opened, alerts and polls by result.
 - web pods: `overwatch_web_upstream_up` and `_reconnects_total` per feed.
-- all of them: `overwatch_stream_clients`, `overwatch_state_changes_total`,
-  and brick-observe's `http_server_*`.
+- bus pod: `overwatch_bus_events_total` by feed and state (events Kafka
+  took) and `overwatch_bus_failures_total` (events it didn't, sent again).
+- all of them but the bus pod: `overwatch_stream_clients`,
+  `overwatch_state_changes_total`; all of them: brick-observe's `http_server_*`.
 
 ## Traces
 

@@ -5,6 +5,7 @@
     python -m overwatch wifi-survey [60]   print a draft house-networks file from what it hears
     python -m overwatch upnp               the UPnP watch (needs the LAN: host network)
     python -m overwatch web                a web pod (needs OVERWATCH_SCANNER_URL)
+    python -m overwatch bus                every feed's heads-up onto Kafka's notifications topic
 
 Settings come from the environment: OVERWATCH_PORT (8080), OVERWATCH_LEARN_SECONDS
 (600, scanner), OVERWATCH_WIFI_IFACE (wlmon0), OVERWATCH_WIFI_HOME (the house
@@ -13,7 +14,8 @@ OVERWATCH_UPNP_ROUTER (192.168.1.1), OVERWATCH_UPNP_ALLOW (allowed forwards),
 OVERWATCH_UPNP_INTERVAL (60), and for the web pods OVERWATCH_FEEDS
 (`scanner=http://...,wifi=http://...,upnp=http://...`: every feed, in page
 order, the first required; or the older OVERWATCH_SCANNER_URL, _WIFI_URL
-and _UPNP_URL).
+and _UPNP_URL). The bus pod reads the same feeds, and KAFKA_BOOTSTRAP
+(kafka-kafka-bootstrap.brick-kafka.svc:9092).
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ import sys
 
 import brick_observe
 
-from . import scanner, upnp, web, wifi
+from . import bus, scanner, upnp, web, wifi
 
 
 def web_feeds(env) -> list[tuple[str, str]]:
@@ -64,6 +66,13 @@ def main() -> None:
         )
     elif mode == "web":
         web.main("0.0.0.0", port, web_feeds(os.environ))
+    elif mode == "bus":
+        bus.main(
+            "0.0.0.0",
+            port,
+            web_feeds(os.environ),
+            os.environ.get("KAFKA_BOOTSTRAP", "kafka-kafka-bootstrap.brick-kafka.svc:9092"),
+        )
     else:
         sys.exit(__doc__)
 

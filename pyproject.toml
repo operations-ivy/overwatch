@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "overwatch"
-version = "0.8.11"
+version = "0.9.0"
 description = "Watch Bluetooth LE around the house for trackers and surveillance gadgets"
 authors = ["Patrick White <whitep@alumni.vcu.edu>"]
 packages = [{ include = "overwatch" }]
@@ -9,7 +9,9 @@ packages = [{ include = "overwatch" }]
 python = "^3.11"
 bleak = "^1.1.0"
 prometheus-client = "^0.22.0"
-brick-observe = { git = "https://github.com/operations-ivy/brick-observe.git", tag = "v0.1.0", extras = ["tracing"] }
+# v0.3.0, by its commit. Poetry 2.1's own git client can't lock past brick-observe's annotated tags
+# ("'Tag' object has no attribute 'parents'"): lock with POETRY_SYSTEM_GIT_CLIENT=true.
+brick-observe = { git = "https://github.com/operations-ivy/brick-observe.git", rev = "375b19fb56178f0dcf455ef87795636d5cdd83d5", extras = ["tracing", "kafka"] }
 
 [tool.poetry.group.dev.dependencies]
 pre-commit = "^4.2.0"

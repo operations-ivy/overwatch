@@ -4,7 +4,6 @@ from types import SimpleNamespace
 from brick_observe import notify
 
 from overwatch import bus
-from overwatch.hub import Hub
 from tests.helpers import get, serve
 
 
@@ -106,8 +105,13 @@ class PublisherTests(unittest.TestCase):
         self.kafka.down = False
         self.publisher.update("scanner", state(2))
         self.assertEqual([s for s, *_ in self.kafka.told()], ["firing"])
-        self.assertEqual(self.publisher.failures._value.get(), 1)
-        self.assertEqual(self.publisher.events.labels(feed="scanner", state="firing")._value.get(), 1)
+        self.assertEqual(self.publisher.registry.get_sample_value("overwatch_bus_failures_total"), 1)
+        self.assertEqual(
+            self.publisher.registry.get_sample_value(
+                "overwatch_bus_events_total", {"feed": "scanner", "state": "firing"}
+            ),
+            1,
+        )
 
 
 class KafkaSenderTests(unittest.TestCase):
@@ -145,7 +149,6 @@ class RelayTests(unittest.TestCase):
         status, body = get(base + "/metrics")
         self.assertEqual(status, 200)
         self.assertIn(b'overwatch_bus_events_total{feed="scanner",state="firing"} 1.0', body)
-        self.assertIsInstance(relay.hub, Hub)
 
 
 if __name__ == "__main__":

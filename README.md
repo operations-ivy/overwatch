@@ -167,8 +167,7 @@ header shows how long ago the last change was. Trackers advertise every
 One image (`whitepatrick/overwatch`), five roles, in the `overwatch` namespace:
 
 - **`overwatch-scanner`**: one pod, pinned to brick666 (with
-  `wlmon0`, so both radios share a node; on bricktop's own Bluetooth while
-  brick666 is off for its new board, 2026-11-29). A radio is a place,
+  `wlmon0`, so both radios share a node). A radio is a place,
   not a replica, so there's exactly one, and a rollout stops the old pod
   first (`Recreate`). It talks to the host's bluetoothd through the D-Bus
   system socket (a `hostPath` mount), so it runs as `nobody` (the bus refuses
@@ -331,5 +330,5 @@ poetry run python -m overwatch web   # OVERWATCH_SCANNER_URL=http://<scanner>
 3. Merge. Argo CD deploys `k8s_config/` from `main` within about 3 minutes
    (brick-k8s-config's `argocd/apps/overwatch.yaml`), and puts back any change
    made by hand. To try the branch on the cluster first: `scripts/trial-branch overwatch <branch>` in brick-k8s-config (and `scripts/trial-branch overwatch main` after the merge).
-4. Check: `kubectl -n overwatch get pods -o wide` (one scanner on its node,
+4. Check: `kubectl -n overwatch get pods -o wide` (one scanner on brick666,
    two web pods on different nodes, all ready) and the page.

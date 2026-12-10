@@ -32,7 +32,7 @@ pythonista = ["bleak-pythonista (>=0.1.1)"]
 
 [[package]]
 name = "brick-observe"
-version = "0.3.0"
+version = "0.4.0"
 description = "Logs, metrics and traces the same way in every brick homelab service: one init() call"
 optional = false
 python-versions = "^3.11"
@@ -58,8 +58,8 @@ tracing = ["opentelemetry-api (>=1.30,<2.0)", "opentelemetry-exporter-otlp-proto
 [package.source]
 type = "git"
 url = "https://github.com/operations-ivy/brick-observe.git"
-reference = "375b19fb56178f0dcf455ef87795636d5cdd83d5"
-resolved_reference = "375b19fb56178f0dcf455ef87795636d5cdd83d5"
+reference = "9e88ac28a64c6413410ddb08c354c36416907a99"
+resolved_reference = "9e88ac28a64c6413410ddb08c354c36416907a99"
 
 [[package]]
 name = "cfgv"
@@ -583,17 +583,19 @@ virtualenv = ">=20.10.0"
 
 [[package]]
 name = "prometheus-client"
-version = "0.22.1"
+version = "0.26.0"
 description = "Python client for the Prometheus monitoring system."
 optional = false
 python-versions = ">=3.9"
 groups = ["main"]
 files = [
-    {file = "prometheus_client-0.22.1-py3-none-any.whl", hash = "sha256:cca895342e308174341b2cbf99a56bef291fbc0ef7b9e5412a0f26d653ba7094"},
-    {file = "prometheus_client-0.22.1.tar.gz", hash = "sha256:190f1331e783cf21eb60bca559354e0a4d4378facecf78f5428c39b675d20d28"},
+    {file = "prometheus_client-0.26.0-py3-none-any.whl", hash = "sha256:fa93d06737aa02bacd05794768508bb97d2fbee28cb3bca04eaae92f0ca953d6"},
+    {file = "prometheus_client-0.26.0.tar.gz", hash = "sha256:04a91bcf94e2cf74a44a1a874d651a2e853ed354b6e822f3b7487751465d5c2b"},
 ]
 
 [package.extras]
+aiohttp = ["aiohttp"]
+django = ["django"]
 twisted = ["twisted"]
 
 [[package]]
@@ -1175,4 +1177,4 @@ all = ["winrt-Windows.Foundation.Collections[all] (>=3.2.1.0,<3.3.0.0)", "winrt-
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "0f117b09d6bf625189e8f1dc2daddff0fa5e9d8ef3e1a4784cedc2b967580a19"
+content-hash = "fb8ec7fc66b47f7943c39a411605a0d79f530c95fdca8e68d8ecd766b0ace601"

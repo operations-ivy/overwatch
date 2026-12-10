@@ -1,0 +1,29 @@
+# A radio that should be listening and isn't (#26): a scanner or Wi-Fi pod
+# not ready (each is ready only while its radio scans or captures, so a dead
+# adapter or dongle shows here, as does a crashing pod), on a node that is
+# itself up (a node down has BrickNodeDown). Warning: to the board through
+# the notify-bridge, never the phone. kube-prometheus-stack's Prometheus
+# picks up any PrometheusRule with its release label.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: overwatch-radios
+  namespace: overwatch
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+  - name: overwatch-radios
+    rules:
+    - alert: OverwatchRadioNotListening
+      expr: |
+        (kube_pod_status_ready{namespace="overwatch", condition="true"} == 0)
+        * on (namespace, pod) group_left (node, created_by_name)
+        kube_pod_info{namespace="overwatch", created_by_kind="DaemonSet"}
+        unless on (node)
+        (kube_node_status_condition{condition="Ready", status="true"} == 0)
+      for: 10m
+      labels:
+        severity: warning
+      annotations:
+        summary: "{{ $labels.created_by_name }} on {{ $labels.node }} isn't listening: its radio is down or its pod isn't ready"

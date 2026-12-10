@@ -82,6 +82,8 @@ body{ background:var(--bg); color:var(--text); font-family:var(--font-ui); min-h
 .chip .dot{ width:9px; height:9px; border-radius:50%; background:var(--text-faint); flex:none; }
 .chip.ok .dot{ background:var(--acid); box-shadow:0 0 8px var(--acid); }
 .chip.starting .dot{ background:var(--amber); box-shadow:0 0 8px var(--amber); }
+.chip.degraded .dot{ background:var(--amber); box-shadow:0 0 8px var(--amber); }
+.chip.degraded{ border-color:color-mix(in srgb, var(--amber) 50%, transparent); }
 .chip.error .dot{ background:var(--danger); box-shadow:0 0 8px var(--danger); }
 .chip.error{ border-color:color-mix(in srgb, var(--danger) 50%, transparent); }
 .chip b{ font-weight:400; color:var(--text); }

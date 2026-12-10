@@ -1,6 +1,7 @@
 # Prometheus scrapes /metrics on every overwatch pod: the scanner, the Wi-Fi
 # watch and the web pods (overwatch/metrics.py). Counts only, never
-# addresses. The dashboard is metrics-dashboard.yaml.
+# addresses. The dashboard is metrics-dashboard.yaml. Every series carries
+# `node`, so each radio (one scanner and Wi-Fi pod per node, #26) shows apart.
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
@@ -16,3 +17,6 @@ spec:
   - port: http
     path: /metrics
     interval: 30s
+    relabelings:
+    - sourceLabels: [__meta_kubernetes_pod_node_name]
+      targetLabel: node

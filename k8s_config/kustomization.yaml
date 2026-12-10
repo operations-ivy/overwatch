@@ -9,8 +9,8 @@ kind: Kustomization
 
 resources:
   - namespace.yaml
-  - scanner-deployment.yaml
-  - scanner-service.yaml
+  - scanner-daemonset.yaml
+  - scanner-radios-service.yaml
   - upnp-deployment.yaml
   - upnp-service.yaml
   - web-deployment.yaml
@@ -18,11 +18,12 @@ resources:
   - web-pdb.yaml
   - bus-deployment.yaml
   - wifi-daemonset.yaml
-  - wifi-service.yaml
+  - wifi-radios-service.yaml
   - ingress.yaml
   - podmonitor.yaml
+  - prometheusrule.yaml
   - metrics-dashboard.yaml
 
 images:
   - name: whitepatrick/overwatch
-    newTag: 0.9.0
+    newTag: 0.10.0

@@ -2,9 +2,10 @@
 D-Bus system socket, so the container needs no privileges) and pushes what it
 hears to the web pods the moment it changes.
 
-There is one scanner, pinned to the node whose radio should listen: it is a
-place, not a replica. Its learned normals live in memory, so a restart
-learns the house again.
+One scanner per node labelled for it (chuck.io/bluetooth-watch, a DaemonSet):
+each is a place, not a replica, and names itself by its node. The web pods
+merge them (#26, merge.py). Its learned normals live in memory, so a
+restart learns the house again.
 
     GET /api/stream  Server-Sent Events: the state now, then every change
     GET /api/state   the state now (counts per kind, alerts, learning, error)
@@ -22,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import brick_observe
 
-from . import metrics, tracing
+from . import metrics, radios, tracing
 from .hub import Hub, stream
 from .watch import Watch, classify, describe
 
@@ -136,7 +137,7 @@ def make_server(
 
 
 def main(host: str, port: int, learn_seconds: float) -> None:
-    watch, hub = Watch(learn_seconds=learn_seconds), Hub()
+    watch, hub = Watch(learn_seconds=learn_seconds, shared_salt=radios.salt(), radio=radios.name()), Hub()
     threading.Thread(target=scan_forever, args=(watch, hub), daemon=True).start()
     log.info("scanner listening", host=host, port=port)
     make_server(watch, hub, host, port).serve_forever()

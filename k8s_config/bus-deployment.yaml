@@ -69,8 +69,8 @@ spec:
           value: json
         - name: OVERWATCH_FEEDS
           value: >-
-            scanner=http://overwatch-scanner.overwatch.svc.cluster.local,
-            wifi=http://overwatch-wifi.overwatch.svc.cluster.local,
+            scanner=http://overwatch-scanner-radios.overwatch.svc.cluster.local:8080,
+            wifi=http://overwatch-wifi-radios.overwatch.svc.cluster.local:8791,
             upnp=http://overwatch-upnp.overwatch.svc.cluster.local
         - name: KAFKA_BOOTSTRAP
           value: "kafka-kafka-bootstrap.brick-kafka.svc:9092"

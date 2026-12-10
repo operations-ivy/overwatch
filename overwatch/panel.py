@@ -8,7 +8,9 @@ page or relay changes. A panel is:
     id, title, icon        "wifi"; "Wi-Fi"; an icon key the page knows
                            ("bluetooth", "wifi", "router"; anything else
                            gets a generic one)
-    status                 {state: ok | starting | error, text}: the strip
+    status                 {state: ok | starting | degraded | error, text}:
+                           the strip; degraded is a feed with a radio
+                           missing or failing while others still listen
     headline               {severity, word, tone, line}: the page shows the
                            most severe across feeds. 0 all clear, 1 learning,
                            2 heads up (unusual), 3 heads up (a threat or a
@@ -55,9 +57,36 @@ def status(error: str, ready: bool, ready_text: str, starting: str = "starting")
     return {"state": "ok", "text": ready_text} if ready else {"state": "starting", "text": starting}
 
 
+def down(st: dict) -> list[dict]:
+    """The radios of a merged feed (merge.py) that aren't listening."""
+    return [r for r in st.get("radios", []) if r["state"] != "ok"]
+
+
+def down_line(st: dict) -> str:
+    return " · ".join(f"{r['name']}'s radio is {'missing' if r['state'] == 'missing' else 'failing: ' + r['text']}"
+                      for r in down(st))
+
+
+def with_radios(stat: dict, st: dict) -> dict:
+    """A feed still listening with some of its radios down says which."""
+    if stat["state"] == "error" or not down(st):
+        return stat
+    return {"state": "degraded", "text": f"{stat['text']} · {', '.join(r['name'] for r in down(st))} down"}
+
+
+def radio_names(st: dict) -> str:
+    return ", ".join(r["name"] for r in st.get("radios", []) if r["state"] == "ok")
+
+
+def heard_line(x: dict) -> str:
+    """Which radios heard a merged device or threat, loudest first."""
+    return " · ".join(f"{h['radio']}" + ("" if h.get("rssi") is None else f" {h['rssi']} dBm") for h in x["heard"])
+
+
 def bluetooth(st: dict) -> dict:
     kinds, learning, error = st.get("kinds", []), st.get("learning", 0) > 0, st.get("error", "")
-    above = [k for k in kinds if not learning and k["confidence"] != "low" and away(k) > k["normal"]]
+    above = [k for k in kinds if k["above"]] if all("above" in k for k in kinds) else [
+        k for k in kinds if not learning and k["confidence"] != "low" and away(k) > k["normal"]]
     if error:
         headline = {"severity": 3, "word": "SCANNER DOWN", "tone": "bad", "line": f"{error}; trying again every 30 s."}
     elif above:
@@ -69,7 +98,8 @@ def bluetooth(st: dict) -> dict:
                     "line": f"Learning what's normal here: {-(-st['learning'] // 60)} min left."}
     else:
         headline = {"severity": 0, "word": "ALL CLEAR", "tone": "ok",
-                    "line": "Only the usual devices nearby." if kinds else "Nothing of interest nearby."}
+                    "line": " · ".join(x for x in ("Only the usual devices nearby." if kinds
+                                                   else "Nothing of interest nearby.", down_line(st)) if x)}
     trackers = sum(k["count"] for k in kinds if k["tracker"])
     gadgets = sum(k["count"] for k in kinds if not k["tracker"])
     rows = []
@@ -90,7 +120,7 @@ def bluetooth(st: dict) -> dict:
         })
     return {
         "id": "bluetooth", "title": "Bluetooth", "icon": "bluetooth",
-        "status": status(error, st.get("scanning", False), "scanning"),
+        "status": with_radios(status(error, st.get("scanning", False), "scanning"), st),
         "headline": headline,
         "stats": [
             {"label": "Trackers", "value": str(trackers), "sub": "nearby now", "tone": "cyan" if trackers else "dim"},
@@ -98,7 +128,7 @@ def bluetooth(st: dict) -> dict:
             {"label": "Mode", "value": f"{-(-st['learning'] // 60)}m" if learning else "WATCH",
              "sub": "learning the house" if learning else "comparing to usual", "tone": "idle" if learning else "ok"},
         ],
-        "meta": "trackers and gadgets · last 2 min",
+        "meta": "trackers and gadgets · last 2 min" + (f" · radios: {radio_names(st)}" if radio_names(st) else ""),
         "columns": [{"label": "What"}, {"label": "Here", "num": True}, {"label": "Usual", "num": True}],
         "rows": rows,
         "empty": "Nothing of interest nearby.",
@@ -126,6 +156,8 @@ def device(d: dict) -> dict:
         fields.append(["tx power", f"{d['tx_power']} dBm"])
     if d.get("address_type"):
         fields.append(["address", "random (rotating, private)" if d["address_type"] == "random" else d["address_type"]])
+    if d.get("heard"):
+        fields.append(["heard by", heard_line(d)])
     for key, label in (("makers", "maker data"), ("services", "services")):
         if d.get(key):
             fields.append([label, ", ".join(d[key])])
@@ -142,7 +174,8 @@ def wifi(st: dict) -> dict:
                  else f" · {t['networks']} networks" if t["kind"] == "harvester" else "")
         rows.append({
             "key": f"{t['kind']}-{t['n']}", "name": f"{t['label']} · AP {t['n']}",
-            "sub": [f"{t['reason']}{extra} · ", {"for": t["first"]}, ", last ", {"ago": t["last"]}],
+            "sub": [f"{t['reason']}{extra} · ", {"for": t["first"]}, ", last ", {"ago": t["last"]}]
+                   + ([f" · heard by {heard_line(t)}"] if t.get("heard") else []),
             "icon": "wifi", "tone": "bad" if t["confidence"] == "high" else "idle",
             "cells": [{"text": str(t["channel"]) if t.get("channel") else "—"},
                       {"text": "—" if t.get("rssi") is None else str(t["rssi"])}],
@@ -151,10 +184,14 @@ def wifi(st: dict) -> dict:
         })
     home = st.get("home", [])
     greeting = " · ".join(f"{f['face']} pwnagotchi {f['name']} is online!" for f in st.get("friends", []))
-    clear_line = " · ".join(x for x in (greeting, moved_line(st)) if x)
+    clear_line = " · ".join(x for x in (greeting, moved_line(st), down_line(st)) if x)
+    channels = st.get("channels", [])
+    on = (" · ".join(f"{c['radio']} ch {c['channel'] or '…'}" for c in channels) if len(channels) > 1
+          else f"ch {st.get('channel') or '…'}")
+    bands = " · ".join(f"{c['radio']} {c['band']}" for c in channels if c.get("band"))
     return {
         "id": "wifi", "title": "Wi-Fi", "icon": "wifi",
-        "status": status(error, st.get("scanning", False), f"ch {st.get('channel') or '…'}"),
+        "status": with_radios(status(error, st.get("scanning", False), on), st),
         "headline": ({"severity": 3, "word": "HEADS UP", "tone": "bad",
                       "line": " · ".join(f"{t['label']} (AP {t['n']}): {t['reason']}" for t in threats)}
                      if threats else {"severity": 0, "word": "ALL CLEAR", "tone": "ok", "line": clear_line}),
@@ -162,7 +199,8 @@ def wifi(st: dict) -> dict:
             {"label": "Wi-Fi attacks", "value": str(len(threats)), "sub": "going on now", "tone": "bad" if threats else "dim"},
             {"label": "Access points", "value": str(st.get("aps", 0)), "sub": "heard lately", "tone": "dim"},
         ],
-        "meta": f"deauth floods · evil twins · karma · {'watching ' + ', '.join(home) if home else 'no house networks set'}",
+        "meta": f"deauth floods · evil twins · karma · {'watching ' + ', '.join(home) if home else 'no house networks set'}"
+                + (f" · {bands}" if len(channels) > 1 else ""),
         "columns": [{"label": "What"}, {"label": "Ch", "num": True}, {"label": "Signal", "num": True}],
         "rows": rows,
         "empty": f"{error}." if error else "No attacks heard.",

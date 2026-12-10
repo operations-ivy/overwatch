@@ -130,11 +130,19 @@ class _Web:
         reconnects = CounterMetricFamily(
             "overwatch_web_upstream_reconnects", "Times the feed's stream ended.", labels=["upstream"]
         )
+        radio = GaugeMetricFamily(
+            "overwatch_web_radio_up",
+            "1 while a feed's radio is listening; 0 while it fails or is missing (#26).",
+            labels=["upstream", "radio"],
+        )
         for u in self.relay.feeds:
             up.add_metric([u.name], int(u.ready and not u.error))
             reconnects.add_metric([u.name], u.drops)
+            for r in (u.scanner or {}).get("radios", []):
+                radio.add_metric([u.name, r["name"]], int(r["state"] == "ok"))
         yield up
         yield reconnects
+        yield radio
 
 
 class _Hub:

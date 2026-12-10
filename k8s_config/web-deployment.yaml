@@ -84,10 +84,12 @@ spec:
           value: json
         # Every feed, in page order; the first is required (ready on it alone).
         # A new scanner is one more name=url here: its panel needs no page change.
+        # Each is a Service: every pod it names is followed and merged, so the
+        # radios' headless Services give one view of every radio (#26).
         - name: OVERWATCH_FEEDS
           value: >-
-            scanner=http://overwatch-scanner.overwatch.svc.cluster.local,
-            wifi=http://overwatch-wifi.overwatch.svc.cluster.local,
+            scanner=http://overwatch-scanner-radios.overwatch.svc.cluster.local:8080,
+            wifi=http://overwatch-wifi-radios.overwatch.svc.cluster.local:8791,
             upnp=http://overwatch-upnp.overwatch.svc.cluster.local
         securityContext:
           allowPrivilegeEscalation: false

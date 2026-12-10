@@ -179,7 +179,8 @@ One image (`whitepatrick/overwatch`), five roles, in the `overwatch` namespace:
   countdown). Ready while BlueZ is scanning.
 - **`overwatch-wifi`**: a DaemonSet on nodes NFD labels
   `feature.node.kubernetes.io/wifi-monitor=true` (brick-k8s-config `nfd/`),
-  i.e. wherever the dongle is plugged in. It needs the host network (to
+  i.e. wherever the dongle is plugged in; for now only bricktop's, as one
+  radio at a time until #26 merges them (two flicker). It needs the host network (to
   reach `wlmon0`) and runs as root with only `NET_ADMIN` (monitor mode,
   channel hops) and `NET_RAW` (reading frames), on host port 8791. Ready
   while it's capturing. The page works without it and says so.

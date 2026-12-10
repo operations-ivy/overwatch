@@ -21,8 +21,13 @@ spec:
       labels:
         app: overwatch-wifi
     spec:
+      # One radio until #26 merges them: with two up, the Service hands the web
+      # one radio's view per poll, so the page and alerts flicker between rooms
+      # (2026-12-10, brick666 back with its dongle). bricktop's, the one that
+      # ran through brick666's outage. Drop the hostname line when #26 lands.
       nodeSelector:
         feature.node.kubernetes.io/wifi-monitor: "true"
+        kubernetes.io/hostname: bricktop
       # bricktop (amd64) is tainted chuck.io/amd64; the image is multi-arch.
       tolerations:
       - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}

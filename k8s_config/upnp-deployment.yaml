@@ -1,7 +1,10 @@
 # The UPnP watch: lists the router's UPnP port forwards every minute and
-# alerts on any that aren't allowed (overwatch/upnp.py). One pod on any worker.
+# alerts on any that aren't allowed (overwatch/upnp.py). One pod, on bricktop.
 # It finds the router by SSDP, which only answers on the LAN, so it uses the
 # host network; it needs nothing else: no capabilities, nobody, read-only.
+# bricktop because it's the node that stays on the LAN: the others route
+# through it and turn their Wi-Fi off (2026-12-10, brick-k8s-config
+# scripts/gateway; homelab-context network.md).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -21,6 +24,11 @@ spec:
     spec:
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
+      nodeSelector:
+        kubernetes.io/hostname: bricktop
+      # bricktop (amd64) is tainted chuck.io/amd64; the image is multi-arch.
+      tolerations:
+        - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

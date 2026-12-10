@@ -1,5 +1,6 @@
-# The scanner: one pod, on the node whose radio should listen (brick666, next
-# to the Wi-Fi watch's wlmon0). It's a place, not a replica, so there's exactly one and a
+# The scanner: one pod, on the node whose radio should listen (bricktop's
+# Intel Bluetooth, next to the Wi-Fi watch's wlmon0, since brick666 died on
+# 2026-12-09). It's a place, not a replica, so there's exactly one and a
 # rollout stops the old pod before starting the new one. It reaches the host's
 # bluetoothd through the D-Bus system socket and needs no privileges.
 apiVersion: apps/v1
@@ -20,7 +21,10 @@ spec:
         app: overwatch-scanner
     spec:
       nodeSelector:
-        kubernetes.io/hostname: brick666
+        kubernetes.io/hostname: bricktop
+      # bricktop (amd64) is tainted chuck.io/amd64; the image is multi-arch.
+      tolerations:
+      - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

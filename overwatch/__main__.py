@@ -10,11 +10,13 @@
 Settings come from the environment: OVERWATCH_PORT (8080), OVERWATCH_LEARN_SECONDS
 (600, scanner), OVERWATCH_WIFI_IFACE (wlmon0), OVERWATCH_WIFI_HOME (the house
 networks' JSON), OVERWATCH_WIFI_HOME_SHARE (0.6, time on their channels),
+OVERWATCH_WIFI_PEERS (every Wi-Fi pod, to split the band), OVERWATCH_SALT
+and NODE_NAME (every radio: the shared salt, its own name),
 OVERWATCH_UPNP_ROUTER (192.168.1.1), OVERWATCH_UPNP_ALLOW (allowed forwards),
 OVERWATCH_UPNP_INTERVAL (60), and for the web pods OVERWATCH_FEEDS
 (`scanner=http://...,wifi=http://...,upnp=http://...`: every feed, in page
-order, the first required; or the older OVERWATCH_SCANNER_URL, _WIFI_URL
-and _UPNP_URL). The bus pod reads the same feeds, and KAFKA_BOOTSTRAP
+order, the first required, each a Service whose every pod is followed and
+merged; or the older OVERWATCH_SCANNER_URL, _WIFI_URL and _UPNP_URL). The bus pod reads the same feeds, and KAFKA_BOOTSTRAP
 (kafka-kafka-bootstrap.brick-kafka.svc:9092).
 """
 
@@ -53,6 +55,7 @@ def main() -> None:
             os.environ.get("OVERWATCH_WIFI_IFACE", "wlmon0"),
             os.environ.get("OVERWATCH_WIFI_HOME", ""),
             float(os.environ.get("OVERWATCH_WIFI_HOME_SHARE", "0.6")),
+            os.environ.get("OVERWATCH_WIFI_PEERS", ""),
         )
     elif mode == "wifi-survey":
         wifi.survey(os.environ.get("OVERWATCH_WIFI_IFACE", "wlmon0"), float(sys.argv[2]) if len(sys.argv) > 2 else 60)

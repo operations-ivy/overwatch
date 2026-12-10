@@ -5,7 +5,10 @@ Events connection to every feed (OVERWATCH_FEEDS: the Bluetooth scanner, the
 Wi-Fi and UPnP watches, whatever else is added) and passes every change on
 to its browsers the moment it arrives, so any replica gives the same page.
 Every feed's state carries a `panel` in one shape (panel.py) that the page
-renders, so a new feed needs no change here or in the page.
+renders, so a new feed needs no change here or in the page. A feed is a
+Service: every pod behind it is followed and their states merged (#26,
+merge.py), so a headless Service over a radio DaemonSet gives one view of
+every radio, and a plain one its single pod.
 Ready once the first state has arrived, so a rollout keeps the old pods
 serving until a new one has something to show. After that a pod stays ready
 if the scanner goes away, and the page says so.
@@ -28,8 +31,9 @@ from pathlib import Path
 
 import brick_observe
 
-from . import metrics, tracing
+from . import metrics, radios, tracing
 from .hub import Hub, events, stream
+from .merge import Merger
 
 log = brick_observe.get_logger(__name__)
 PAGE = (Path(__file__).parent / "static" / "index.html").read_bytes()
@@ -46,6 +50,7 @@ class Upstream:
         self.error = ""
         self.ready = False
         self.drops = 0  # times the stream ended or failed
+        self.stopped = False  # its pod is gone: stop after the stream ends
         self.relayed: set[str] = set()  # alerts already traced
         self.on_change = on_change or (lambda: hub.publish(self.state()))
         self.on_change()
@@ -74,9 +79,77 @@ class Upstream:
         self.on_change()
 
     def run(self) -> None:
-        while True:
+        while not self.stopped:
             self.follow_once()
             time.sleep(self.retry)
+
+
+class Pool:
+    """One feed: every pod its Service names (radios.addresses, looked up
+    again every `refresh` seconds), each followed by an Upstream, their
+    states merged into `scanner` (merge.py). A radio heard before and not
+    now is missing until it's back, or for `forget` seconds. Has an
+    Upstream's face (name, scanner, error, ready, drops, run) for the relay."""
+
+    def __init__(self, url: str, hub: Hub, on_change, name: str, refresh: float = 10,
+                 resolve=radios.addresses, forget: float = 86400, **kw):
+        self.url, self.hub, self.on_change, self.name = url, hub, on_change, name
+        self.refresh, self.resolve, self.forget, self.kw = refresh, resolve, forget, kw
+        self.members: dict[str, Upstream] = {}  # address -> its follower
+        self.merger = Merger()
+        self.seen: dict[str, float] = {}  # radio -> last heard
+        self.scanner: dict | None = None
+        self.error = ""
+        self.gone_drops = 0  # drops of followers since removed
+        self._lock = threading.RLock()  # each follower's thread reports here
+
+    @property
+    def ready(self) -> bool:
+        return any(u.ready for u in list(self.members.values()))
+
+    @property
+    def drops(self) -> int:
+        return self.gone_drops + sum(u.drops for u in list(self.members.values()))
+
+    def sync(self) -> None:
+        """Follow every pod the Service names now; stop following the rest.
+        A lookup that fails changes nothing."""
+        found = self.resolve(self.url)
+        if found is None:
+            return
+        with self._lock:
+            for address in sorted(found - set(self.members)):
+                u = self.members[address] = Upstream(
+                    radios.at(self.url, address), self.hub, on_change=self.changed, name=self.name, **self.kw
+                )
+                threading.Thread(target=u.run, daemon=True).start()
+            for address in set(self.members) - found:
+                u = self.members.pop(address)
+                u.stopped = True
+                self.gone_drops += u.drops
+        self.changed()
+
+    def changed(self) -> None:
+        with self._lock:
+            now = time.time()
+            followers = list(self.members.values())
+            states = [u.scanner for u in followers if u.scanner and not u.error]
+            for st in states:
+                if st.get("radio"):
+                    self.seen[st["radio"]] = now
+            self.seen = {r: t for r, t in self.seen.items() if now - t <= self.forget}
+            live = {st.get("radio") for st in states}
+            missing = sorted(r for r in self.seen if r not in live)
+            if states:
+                self.scanner, self.error = self.merger.merge(states, missing, now), ""
+            else:
+                self.error = next((u.error for u in followers if u.error), "")
+        self.on_change()
+
+    def run(self) -> None:
+        while True:
+            self.sync()
+            time.sleep(self.refresh)
 
 
 def parse_feeds(spec: str) -> list[tuple[str, str]]:
@@ -103,19 +176,19 @@ class Relay:
 
     def __init__(self, feeds: list[tuple[str, str]], hub: Hub, **kw):
         self.hub, self.feeds = hub, None  # nothing published until every feed exists
-        built = [Upstream(url, hub, on_change=self.publish, name=name, **kw) for name, url in feeds]
+        built = [Pool(url, hub, on_change=self.publish, name=name, **kw) for name, url in feeds]
         self.feeds = built
         self.publish()
 
     @property
-    def required(self) -> Upstream:
+    def required(self) -> Pool:
         return self.feeds[0]
 
     @property
     def ready(self) -> bool:
         return self.required.ready
 
-    def feed(self, name: str) -> Upstream | None:
+    def feed(self, name: str) -> Pool | None:
         return next((f for f in self.feeds if f.name == name), None)
 
     def publish(self) -> None:

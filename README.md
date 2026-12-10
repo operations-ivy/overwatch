@@ -150,7 +150,8 @@ they keep moving between pushes. The web pods follow `OVERWATCH_FEEDS`
 (`name=url,...`, in page order; the first is required). A new scanner is:
 
 1. its watch, with a `panel(st)` that builds that shape (and its metrics);
-2. a `python -m overwatch <mode>` entry, a Deployment and a Service;
+2. a `python -m overwatch <mode>` entry, a Deployment (or a DaemonSet, one
+   pod per radio, with a merge in `merge.py`) and a Service;
 3. one more `name=url` in the web Deployment's `OVERWATCH_FEEDS`.
 
 No relay or page changes. `tests/test_web.py` holds that: a made-up feed
@@ -166,11 +167,11 @@ header shows how long ago the last change was. Trackers advertise every
 
 One image (`whitepatrick/overwatch`), five roles, in the `overwatch` namespace:
 
-- **`overwatch-scanner`**: one pod, pinned to bricktop (brick666 until it
-  died on 2026-12-09; with
-  `wlmon0`, so both radios share a node). A radio is a place,
-  not a replica, so there's exactly one, and a rollout stops the old pod
-  first (`Recreate`). It talks to the host's bluetoothd through the D-Bus
+- **`overwatch-scanner`**: a DaemonSet on nodes labelled
+  `chuck.io/bluetooth-watch=true` by hand (bricktop and brick666: every Pi
+  has Bluetooth, so the label picks the rooms). Each pod is a place, not a
+  replica: it names itself by its node and learns its own room's normal
+  counts. It talks to the host's bluetoothd through the D-Bus
   system socket (a `hostPath` mount), so it runs as `nobody` (the bus refuses
   a uid the host doesn't know) with no
   capabilities, a read-only root filesystem and no host network. It
@@ -179,8 +180,12 @@ One image (`whitepatrick/overwatch`), five roles, in the `overwatch` namespace:
   countdown). Ready while BlueZ is scanning.
 - **`overwatch-wifi`**: a DaemonSet on nodes NFD labels
   `feature.node.kubernetes.io/wifi-monitor=true` (brick-k8s-config `nfd/`),
-  i.e. wherever the dongle is plugged in; for now only bricktop's, as one
-  radio at a time until #26 merges them (two flicker). It needs the host network (to
+  i.e. wherever a dongle is plugged in (brick666 and bricktop). The radios
+  split the band: every 30 s each asks the others (the headless
+  `overwatch-wifi-radios` Service) which are capturing, and by sorted node
+  name the first takes 2.4 GHz and the second 5 GHz, each keeping the
+  house's channels on its band; alone, or once the other stops answering,
+  a radio hops the whole band again. It needs the host network (to
   reach `wlmon0`) and runs as root with only `NET_ADMIN` (monitor mode,
   channel hops) and `NET_RAW` (reading frames), on host port 8791. Ready
   while it's capturing. The page works without it and says so.
@@ -190,8 +195,8 @@ One image (`whitepatrick/overwatch`), five roles, in the `overwatch` namespace:
   router's table. The page works without it and says so.
 - **`overwatch-web`**: two pods spread across nodes, with a
   PodDisruptionBudget (`minAvailable: 1`). They hold no state: each keeps
-  one stream open to the scanner and passes each change straight on to its
-  browsers, and another to the Wi-Fi watch, so either replica gives the same page. Ready once the first
+  one stream open to every pod of every feed and passes each change straight
+  on to its browsers, so either replica gives the same page. Ready once the first
   state has arrived, so a rollout keeps the old pods serving until a new one
   has data. After that, a pod stays ready if the scanner goes away (closed
   connection, or 15 s without its 5 s heartbeat) and the page says "no
@@ -210,10 +215,38 @@ One image (`whitepatrick/overwatch`), five roles, in the `overwatch` namespace:
   the first feed has answered.
 
 ```
-browser ◀─SSE── Caddy (brick9000) ◀── Traefik ◀── overwatch-web ×2 ◀─SSE── overwatch-scanner ◀─D-Bus── bluetoothd (bricktop)
-                                                            ◀─SSE── overwatch-wifi ◀─AF_PACKET── wlmon0 (brick666)
+browser ◀─SSE── Caddy (brick9000) ◀── Traefik ◀── overwatch-web ×2 ◀─SSE── overwatch-scanner ×2 ◀─D-Bus── bluetoothd (bricktop, brick666)
+                                                            ◀─SSE── overwatch-wifi ×2 ◀─AF_PACKET── wlmon0 (bricktop, brick666)
                                                             ◀─SSE── overwatch-upnp ◀─SSDP/SOAP── the router
 ```
+
+### Every radio at once (#26)
+
+Each scanner and Wi-Fi watch runs on every node with its radio, and the web
+(and bus) pods merge them into one view per feed (`overwatch/merge.py`):
+
+- **Following every pod.** A feed in `OVERWATCH_FEEDS` is a Service. The
+  web pods look it up every 10 s and follow each address it gives: a
+  headless one (`overwatch-scanner-radios`, `overwatch-wifi-radios`) gives
+  one per radio pod, a plain one (UPnP) its one pod.
+- **Merging.** A device or Wi-Fi threat heard by any radio counts once; the
+  strongest signal wins, and its card says which radios heard it and how
+  loud. A kind is above usual if any radio says so against its own normal.
+  An alert two radios raise counts once. The page and the bus see the merge,
+  so neither flickers between rooms.
+- **Telling devices apart across radios** without an address leaving a radio:
+  each hashes addresses with the salt the radios share (`OVERWATCH_SALT`,
+  from the `overwatch-salt` SealedSecret in brick-k8s-secrets) and the UTC
+  day, a `token` that changes daily. Tokens go only to the web pods, which
+  drop them before the browser. Without the salt each radio draws its own:
+  the merge still works, but a device both hear counts twice.
+- **A radio down.** One that answered before and doesn't now is "missing":
+  the feed's chip turns amber (degraded) and names it, the headline says so
+  when all is clear, and the other radio carries on alone.
+  `overwatch_web_radio_up{upstream,radio}` has it, every scanner and Wi-Fi
+  series carries `node` (the PodMonitor), and `OverwatchRadioNotListening`
+  (`k8s_config/prometheusrule.yaml`, to the board) fires when a radio pod
+  on a node that's up hasn't been ready (scanning or capturing) for 10 min.
 
 | Endpoint | Scanner | Web |
 | --- | --- | --- |
@@ -332,5 +365,6 @@ poetry run python -m overwatch web   # OVERWATCH_SCANNER_URL=http://<scanner>
 3. Merge. Argo CD deploys `k8s_config/` from `main` within about 3 minutes
    (brick-k8s-config's `argocd/apps/overwatch.yaml`), and puts back any change
    made by hand. To try the branch on the cluster first: `scripts/trial-branch overwatch <branch>` in brick-k8s-config (and `scripts/trial-branch overwatch main` after the merge).
-4. Check: `kubectl -n overwatch get pods -o wide` (one scanner on bricktop,
-   two web pods on different nodes, all ready) and the page.
+4. Check: `kubectl -n overwatch get pods -o wide` (a scanner and a Wi-Fi pod
+   on each of bricktop and brick666, two web pods on different nodes, all
+   ready) and the page.

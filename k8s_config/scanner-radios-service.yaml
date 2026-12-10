@@ -1,0 +1,19 @@
+# Every scanner pod by name: headless, so a lookup gives one address per pod
+# and the web pods follow and merge each radio (#26). Not-ready addresses are
+# published too, so the page can say which radio has "no Bluetooth" rather
+# than just that it's missing. Only the web and bus pods talk to it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: overwatch-scanner-radios
+  namespace: overwatch
+spec:
+  clusterIP: None
+  selector:
+    app: overwatch-scanner
+  publishNotReadyAddresses: true
+  ports:
+  - name: http
+    protocol: TCP
+    port: 8080
+    targetPort: 8080

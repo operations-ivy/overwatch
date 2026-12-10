@@ -1,8 +1,8 @@
-# The Wi-Fi watch: on whichever node has the monitor-mode dongle plugged in
-# (NFD's wifi-monitor label, brick-k8s-config nfd/; brick666 and bricktop), so
-# it follows the dongle if it moves. Two radios duplicate the work and the web
-# reads one at a time through the Service, so with both up the page can
-# flicker between them until #26 shares the band. It needs the host's network namespace to
+# The Wi-Fi watch: on every node with a monitor-mode dongle plugged in (NFD's
+# wifi-monitor label, brick-k8s-config nfd/; brick666 and bricktop), so it
+# follows the dongles. The radios split the band between them, and the web
+# pods follow every one through the headless overwatch-wifi-radios Service
+# and merge them (#26). It needs the host's network namespace to
 # reach wlmon0, and root with only NET_ADMIN (monitor mode, channel hops) and
 # NET_RAW (reading frames). Its port is on the host, so it isn't 8080.
 apiVersion: apps/v1
@@ -21,13 +21,8 @@ spec:
       labels:
         app: overwatch-wifi
     spec:
-      # One radio until #26 merges them: with two up, the Service hands the web
-      # one radio's view per poll, so the page and alerts flicker between rooms
-      # (2026-12-10, brick666 back with its dongle). bricktop's, the one that
-      # ran through brick666's outage. Drop the hostname line when #26 lands.
       nodeSelector:
         feature.node.kubernetes.io/wifi-monitor: "true"
-        kubernetes.io/hostname: bricktop
       # bricktop (amd64) is tainted chuck.io/amd64; the image is multi-arch.
       tolerations:
       - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
@@ -73,6 +68,17 @@ spec:
         # Share of the time on the house's channels; the rest hops the band.
         - name: OVERWATCH_WIFI_HOME_SHARE
           value: "0.6"
+        # Every Wi-Fi pod, to split the band with those capturing: by sorted
+        # node name, 2.4 GHz for the first and 5 GHz for the second.
+        - name: OVERWATCH_WIFI_PEERS
+          value: http://overwatch-wifi-radios.overwatch.svc.cluster.local:8791
+        # The radios' shared salt (the scanner's has why).
+        - name: OVERWATCH_SALT
+          valueFrom:
+            secretKeyRef:
+              name: overwatch-salt
+              key: salt
+              optional: true
         # Our own pwnagotchis, to greet not alarm at: friends.json in the same
         # overwatch-wifi-home SealedSecret ({"pwnagotchis":[{mac,name,face}]}).
         - name: OVERWATCH_WIFI_FRIENDS

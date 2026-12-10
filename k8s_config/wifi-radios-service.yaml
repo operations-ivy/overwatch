@@ -1,0 +1,20 @@
+# Every Wi-Fi pod by name: headless, so a lookup gives one address per pod
+# (host network: each node's) for the web pods to follow and merge, and for
+# the Wi-Fi pods to find each other and split the band (#26). Not-ready
+# addresses are published too, so the page can say which radio has "no Wi-Fi
+# monitor"; the band split asks each one whether it's capturing.
+apiVersion: v1
+kind: Service
+metadata:
+  name: overwatch-wifi-radios
+  namespace: overwatch
+spec:
+  clusterIP: None
+  selector:
+    app: overwatch-wifi
+  publishNotReadyAddresses: true
+  ports:
+  - name: http
+    protocol: TCP
+    port: 8791
+    targetPort: 8791

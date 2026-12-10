@@ -8,7 +8,10 @@ only high and medium ones raise alerts.
 
 Privacy: device addresses never leave this process. Each one is hashed with a
 per-start salt, and only counts and signal strengths per kind leave it.
-Nothing is written to disk.
+Nothing is written to disk. For the web pods to merge radios (#26), each
+device also carries a `token`: a hash of its address under the salt the
+radios share and the day (UTC), so it changes daily. It goes only to the
+web pods, which drop it before anything reaches a browser.
 
 Households are full of trackers, so the first `learn_seconds` learn the
 normal count of each kind; an alert is a kind above its normal count for
@@ -196,6 +199,13 @@ def describe(
     return d
 
 
+def token(salt: bytes, address: str, now: float) -> str:
+    """An address's hash under the radios' shared salt and the UTC day: the
+    same on every radio today, another tomorrow."""
+    day = time.strftime("%Y-%m-%d", time.gmtime(now)).encode()
+    return hashlib.sha256(salt + day + b"/" + address.encode()).hexdigest()[:12]
+
+
 @dataclass
 class Sighting:
     kind: str
@@ -208,6 +218,7 @@ class Sighting:
     rssi_max: int = 0
     address_type: str = ""
     details: dict = field(default_factory=dict)
+    token: str = ""  # the radios' shared, daily hash (radios.py)
 
     @property
     def with_owner(self) -> bool:
@@ -225,11 +236,15 @@ class Watch:
         gone_seconds: float = 120,
         present_seconds: float = 30,
         started: float | None = None,
+        shared_salt: bytes | None = None,
+        radio: str = "",
     ):
         self.learn_seconds, self.linger_seconds, self.gone_seconds = learn_seconds, linger_seconds, gone_seconds
         self.present_seconds = present_seconds
         self.started = time.time() if started is None else started
         self.salt = os.urandom(16)
+        self.shared_salt = shared_salt or os.urandom(16)
+        self.radio = radio
         self.devices: dict[str, Sighting] = {}
         self.normal: dict[str, int] = {}
         self.over_since: dict[str, float] = {}
@@ -245,6 +260,9 @@ class Watch:
 
     def _key(self, address: str) -> str:
         return hashlib.sha256(self.salt + address.encode()).hexdigest()[:10]
+
+    def _token(self, address: str, now: float) -> str:
+        return token(self.shared_salt, address, now)
 
     def advert(
         self,
@@ -266,6 +284,7 @@ class Watch:
             else:
                 s.last, s.rssi, s.adverts = now, rssi, s.adverts + 1
                 s.rssi_min, s.rssi_max = min(s.rssi_min, rssi), max(s.rssi_max, rssi)
+            s.token = self._token(address, now)
             if details:
                 s.details.update(details)
             if address_type:
@@ -322,6 +341,12 @@ class Watch:
                     del self.over_since[kind]
             self.alerts = [a for a in self.alerts if now - a["at"] < 1800]
 
+    def above(self, kind: str, away: int, now: float) -> bool:
+        """More of a kind away from their owners than usual, once learned (what
+        the page calls "above usual"; an alert also needs it to linger)."""
+        learning = now - self.started < self.learn_seconds
+        return not learning and KINDS[kind].confidence != "low" and away > self.normal.get(kind, 0)
+
     def panel(self, st: dict) -> dict:
         """This feed in the page's common shape (panel.py)."""
         from . import panel
@@ -333,6 +358,7 @@ class Watch:
             nearby = self._nearby(now)
             owned = {k: sum(s.with_owner for _, s in v) for k, v in nearby.items()}
             return {
+                "radio": self.radio,
                 "learning": max(0, round(self.learn_seconds - (now - self.started))),
                 "error": self.error,
                 "kinds": [
@@ -344,10 +370,14 @@ class Watch:
                         "count": len(v),
                         "normal": self.normal.get(k, 0),
                         "with_owner": owned[k],
+                        # Judged against this radio's own normal: the web pods
+                        # merging radios keep each one's verdict (#26).
+                        "above": self.above(k, len(v) - owned[k], now),
                         "closest": max(s.rssi for _, s in v),
                         "devices": [
                             {
                                 "n": s.number,
+                                "token": s.token,
                                 "rssi": s.rssi,
                                 "rssi_min": s.rssi_min,
                                 "rssi_max": s.rssi_max,

@@ -1,17 +1,19 @@
-# The scanner: one pod, on the node whose radio should listen (bricktop's
-# Intel Bluetooth, next to the Wi-Fi watch's wlmon0, since brick666 died on
-# 2026-12-09). It's a place, not a replica, so there's exactly one and a
-# rollout stops the old pod before starting the new one. It reaches the host's
-# bluetoothd through the D-Bus system socket and needs no privileges.
+# The scanner: one pod on every node labelled for it,
+# chuck.io/bluetooth-watch=true (by hand, docs/hosts.md in homelab-context:
+# bricktop's Intel adapter and brick666's onboard one; every Pi has
+# Bluetooth, so it's a choice of rooms, not hardware). Each is a place, not a
+# replica: it names itself by its node, and the web pods follow every one
+# through the headless overwatch-scanner-radios Service and merge them (#26).
+# It reaches the host's bluetoothd through the D-Bus system socket and needs
+# no privileges.
 apiVersion: apps/v1
-kind: Deployment
+kind: DaemonSet
 metadata:
   name: overwatch-scanner
   namespace: overwatch
 spec:
-  replicas: 1
-  strategy:
-    type: Recreate
+  updateStrategy:
+    type: RollingUpdate
   selector:
     matchLabels:
       app: overwatch-scanner
@@ -21,7 +23,7 @@ spec:
         app: overwatch-scanner
     spec:
       nodeSelector:
-        kubernetes.io/hostname: bricktop
+        chuck.io/bluetooth-watch: "true"
       # bricktop (amd64) is tainted chuck.io/amd64; the image is multi-arch.
       tolerations:
       - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}
@@ -57,6 +59,15 @@ spec:
           value: "http://otel-collector-opentelemetry-collector.monitoring.svc.cluster.local:4317"
         - name: LOG_FORMAT
           value: json
+        # The radios' shared salt (the overwatch-salt SealedSecret,
+        # brick-k8s-secrets), so the web pods can tell one device two radios
+        # hear from two devices. Without it each draws its own.
+        - name: OVERWATCH_SALT
+          valueFrom:
+            secretKeyRef:
+              name: overwatch-salt
+              key: salt
+              optional: true
         # The first 10 minutes after each start learn the house's usual counts.
         - name: OVERWATCH_LEARN_SECONDS
           value: "600"

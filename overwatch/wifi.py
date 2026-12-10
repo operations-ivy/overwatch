@@ -27,6 +27,16 @@ channel outside its list is followed: once it has been heard only there for
 Privacy, as on the Bluetooth side: addresses never leave this process
 (access points are numbered on the page, through a per-start salted hash),
 only the house's own network names leave it, and nothing is written to disk.
+Each threat and access point carries the radios' shared daily `token`
+(watch.token), for the web pods to merge radios; they drop it before the
+browser.
+
+Every radio at once (#26): one watch per dongle, on every node that has one.
+They split the band: each asks its peers (OVERWATCH_WIFI_PEERS, the headless
+Service naming every Wi-Fi pod) who is capturing, every 30 s, and takes its
+share by sorted node name (`band_plan`): with two, the first takes 2.4 GHz
+and the second 5 GHz, each keeping the house's channels on its band. Alone,
+or once its peers stop answering, a radio hops the whole band again.
 
     GET /api/stream, /api/state, /health, /ready   as the scanner's
 """
@@ -41,6 +51,7 @@ import struct
 import subprocess
 import threading
 import time
+import urllib.request
 from collections import Counter, deque
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -48,7 +59,8 @@ from typing import NamedTuple
 
 import brick_observe
 
-from . import tracing
+from . import radios, tracing
+from .watch import token
 
 log = brick_observe.get_logger(__name__)
 
@@ -85,6 +97,31 @@ CHANNELS_5 = [
     161,
     165,
 ]
+ALL_CHANNELS = CHANNELS_24 + CHANNELS_5
+BANDS = (CHANNELS_24, CHANNELS_5)
+
+
+def band_plan(sharing: list[str], me: str) -> list[int]:
+    """This radio's part of the band among `sharing` (the radios capturing,
+    this one included): sorted by name, they take 2.4 and 5 GHz in turn,
+    and radios on the same band split its channels between them. Alone, or
+    not among them, the whole band."""
+    names = sorted(set(sharing))
+    if me not in names or len(names) < 2:
+        return ALL_CHANNELS
+    i = names.index(me)
+    mates = names[i % 2 :: 2]
+    return BANDS[i % 2][mates.index(me) :: len(mates)]
+
+
+def band_name(share: list[int]) -> str:
+    if share == ALL_CHANNELS:
+        return "2.4 and 5 GHz"
+    if set(share) <= set(CHANNELS_24):
+        return "2.4 GHz"
+    if set(share) <= set(CHANNELS_5):
+        return "5 GHz"
+    return "part"
 
 
 def channel_of(freq: int) -> int:
@@ -298,6 +335,7 @@ class Threat:
     broadcast: bool = False
     ssids: int = 0
     networks: int = 0  # harvester: distinct BSSIDs deauthed in the window
+    token: str = ""  # the radios' shared, daily hash of the BSSID (watch.token)
 
 
 class WifiWatch:
@@ -324,6 +362,8 @@ class WifiWatch:
         follow_seconds: float = 120,
         near_dbm: int = -60,
         known: dict[str, dict] | None = None,
+        shared_salt: bytes | None = None,
+        radio: str = "",
     ):
         self.home = home or []
         # Our own pwnagotchis: {mac -> {name, face}}, greeted not alarmed at.
@@ -348,6 +388,11 @@ class WifiWatch:
         self._off: dict[tuple[str, int], list[float]] = {}  # (BSSID, channel) -> [first, last]
         self.moved: dict[str, Moved] = {}  # hashed BSSID -> where it went
         self.salt = os.urandom(16)
+        self.shared_salt = shared_salt or os.urandom(16)
+        self.radio = radio
+        self.share: list[int] = ALL_CHANNELS  # this radio's part of the band (band_plan)
+        self.sharing: list[str] = []  # the radios splitting it, this one included
+        self._tokens: dict[str, str] = {}  # hashed BSSID -> its shared token
         self.threats: dict[tuple[str, str], Threat] = {}
         self.alerts: list[dict] = []  # newest last, kept 30 minutes
         self.aps: dict[str, float] = {}  # hashed BSSID -> last heard
@@ -365,6 +410,10 @@ class WifiWatch:
 
     def _key(self, address: str) -> str:
         return hashlib.sha256(self.salt + address.encode()).hexdigest()[:10]
+
+    def _token(self, key: str, bssid: str, now: float) -> str:
+        t = self._tokens[key] = token(self.shared_salt, bssid, now)
+        return t
 
     def _number(self, key: str) -> int:
         return self._numbers.setdefault(key, len(self._numbers) + 1)
@@ -410,6 +459,7 @@ class WifiWatch:
         t = self.threats.get((kind, key))
         if t is None or now - t.last > self.gone_seconds:
             t = self.threats[(kind, key)] = Threat(kind, self._number(key), now, now, confidence, target, reason)
+            t.token = self._token(key, bssid, now)
             self.alert_counts[kind] += 1
             with brick_observe.span("overwatch alert", **{"overwatch.kind": kind}):
                 self.alerts.append(
@@ -419,6 +469,8 @@ class WifiWatch:
                         "confidence": confidence,
                         "at": now,
                         "detail": f"{reason} · AP {t.number}" + (f" · against {target}" if kind == "deauth" else ""),
+                        "token": t.token,
+                        "ap": t.number,  # in `detail`: the web pods renumber it (merge.py)
                         "rssi": extra.get("rssi"),
                         **tracing.carried(),
                     }
@@ -443,7 +495,9 @@ class WifiWatch:
                 if not f.retry:
                     self._deauth(f, rssi, channel, now)
             elif f.subtype in (BEACON, PROBE_RESP):
-                self.aps[self._key(f.bssid)] = now
+                key = self._key(f.bssid)
+                self.aps[key] = now
+                self._token(key, f.bssid, now)
                 if f.ssid:
                     self._beacon(f, rssi, channel, now)
 
@@ -571,16 +625,23 @@ class WifiWatch:
                 del self.threats[k]
             for k in [k for k, t in self.aps.items() if now - t > self.gone_seconds]:
                 del self.aps[k]
+            threatening = {k for _, k in self.threats}
+            for k in self._tokens.keys() - self.aps.keys() - threatening:
+                del self._tokens[k]
             for k in [k for k, m in self.moved.items() if now - m.last > self.gone_seconds]:
                 del self.moved[k]
             self.alerts = [a for a in self.alerts if now - a["at"] < 1800]
             for k in [k for k, t in self.friends.items() if now - t > self.friend_seconds]:
                 del self.friends[k]
             return {
+                "radio": self.radio,
                 "error": self.error,
                 "channel": self.channel,
+                "band": band_name(self.share),
+                "sharing": list(self.sharing),
                 "home": [n.name for n in self.home],
                 "aps": len(self.aps),
+                "ap_tokens": sorted(self._tokens[k] for k in self.aps if k in self._tokens),
                 "friends": sorted(
                     ({"name": self.known[m]["name"], "face": self.known[m]["face"], "last": t}
                      for m, t in self.friends.items()),
@@ -606,6 +667,7 @@ class WifiWatch:
                         "broadcast": t.broadcast,
                         "ssids": t.ssids,
                         "networks": t.networks,
+                        "token": t.token,
                     }
                     for t in sorted(self.threats.values(), key=lambda t: -t.last)
                 ],
@@ -614,18 +676,21 @@ class WifiWatch:
 
 
 def schedule(home: list[int] | Callable[[], list[int]], home_share: float = 0.6, cycle: float = 5,
-             peek_seconds: float = 0.25):
+             peek_seconds: float = 0.25, share: Callable[[], list[int]] = lambda: ALL_CHANNELS):
     """Channel hops forever: each `cycle` seconds, `home_share` of it across
     the house's channels and the rest on other channels, `peek_seconds` each
     (at 0.6, 8 of them a cycle: the whole band in about 25 s). With no house
     channels it hops the whole band evenly. `home` may be a function, read at
-    the start of every cycle (the watch's, which adds followed channels)."""
+    the start of every cycle (the watch's, which adds followed channels), as
+    is `share`, this radio's part of the band (band_plan): only its channels,
+    the house's among them, are visited."""
     house = home if callable(home) else (lambda: home)
     dwell, peek = home_share * cycle, max(1, round((1 - home_share) * cycle / peek_seconds))
     i = 0
     while True:
-        current = house()
-        others = [c for c in CHANNELS_24 + CHANNELS_5 if c not in current]
+        part = share()
+        current = [c for c in house() if c in part]
+        others = [c for c in part if c not in current]
         if current:
             for c in current:
                 yield c, dwell / len(current)
@@ -649,7 +714,7 @@ def monitor_mode(iface: str) -> None:
 
 def hop_forever(watch: WifiWatch, iface: str, home_share: float = 0.6) -> None:
     bad: set[int] = set()
-    for channel, seconds in schedule(watch.home_channels, home_share):
+    for channel, seconds in schedule(watch.home_channels, home_share, share=lambda: watch.share):
         if not watch.scanning:  # not in monitor mode yet, or the dongle's gone
             time.sleep(1)
             continue
@@ -706,6 +771,40 @@ def capture_forever(watch: WifiWatch, hub, iface: str, retry_seconds: float = 30
         time.sleep(retry_seconds)
 
 
+def capturing_peers(url: str, timeout: float = 2) -> list[str]:
+    """The radios behind the Wi-Fi pods' headless Service that are capturing
+    now, by asking each one (a node down or a dongle gone doesn't count)."""
+    names = []
+    for address in sorted(radios.addresses(url) or ()):
+        try:
+            with urllib.request.urlopen(radios.at(url, address).rstrip("/") + "/api/state", timeout=timeout) as r:
+                st = json.load(r)
+        except (OSError, ValueError):
+            continue
+        if st.get("scanning") and st.get("radio"):
+            names.append(st["radio"])
+    return names
+
+
+def share_forever(watch: WifiWatch, url: str, every: float = 30,
+                  peers: Callable[[str], list[str]] = capturing_peers) -> None:
+    """Keep this radio's part of the band in step with who else is capturing."""
+    while True:
+        try:
+            share_once(watch, peers(url) if url else [])
+        except Exception as e:  # never let the plan stop: the last one stands
+            log.warning("band plan failed", error=str(e))
+        time.sleep(every)
+
+
+def share_once(watch: WifiWatch, peers: list[str]) -> None:
+    sharing = sorted(set(peers) | ({watch.radio} if watch.scanning else set()))
+    share = band_plan(sharing, watch.radio)
+    if share != watch.share:
+        log.info("band plan", radios=sharing, band=band_name(share))
+    watch.share, watch.sharing = share, sharing
+
+
 def survey(iface: str, seconds: float) -> None:
     """Print a draft OVERWATCH_WIFI_HOME from what the dongle hears, strongest
     first, for picking the house's networks. Run it in the wifi pod; it reads
@@ -736,7 +835,7 @@ def survey(iface: str, seconds: float) -> None:
     print(json.dumps({"networks": out}, indent=2))
 
 
-def main(host: str, port: int, iface: str, home_path: str, home_share: float = 0.6) -> None:
+def main(host: str, port: int, iface: str, home_path: str, home_share: float = 0.6, peers_url: str = "") -> None:
     from .hub import Hub
     from .metrics import wifi_registry
     from .scanner import make_server
@@ -758,10 +857,13 @@ def main(host: str, port: int, iface: str, home_path: str, home_share: float = 0
             deauth_frames=int(os.environ.get("OVERWATCH_DEAUTH_FRAMES", "30")),
             deauth_seconds=float(os.environ.get("OVERWATCH_DEAUTH_SECONDS", "5")),
             known=known,
+            shared_salt=radios.salt(),
+            radio=radios.name(),
         ),
         Hub(),
     )
     threading.Thread(target=capture_forever, args=(watch, hub, iface), daemon=True).start()
     threading.Thread(target=hop_forever, args=(watch, iface, home_share), daemon=True).start()
+    threading.Thread(target=share_forever, args=(watch, peers_url), daemon=True).start()
     log.info("wifi watch listening", host=host, port=port)
     make_server(watch, hub, host, port, registry=wifi_registry).serve_forever()

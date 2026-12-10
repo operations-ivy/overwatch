@@ -63,15 +63,17 @@ def down(st: dict) -> list[dict]:
 
 
 def down_line(st: dict) -> str:
-    return " · ".join(f"{r['name']}'s radio is {'missing' if r['state'] == 'missing' else 'failing: ' + r['text']}"
-                      for r in down(st))
+    def what(r: dict) -> str:
+        return "missing" if r["state"] == "missing" else f"failing: {r['text']}"
+
+    return " · ".join(f"{r['name']}'s radio is {what(r)}" for r in down(st))
 
 
 def with_radios(stat: dict, st: dict) -> dict:
     """A feed still listening with some of its radios down says which."""
-    if stat["state"] == "error" or not down(st):
+    if stat["state"] == "error" or not (gone := down(st)):
         return stat
-    return {"state": "degraded", "text": f"{stat['text']} · {', '.join(r['name'] for r in down(st))} down"}
+    return {"state": "degraded", "text": f"{stat['text']} · {', '.join(r['name'] for r in gone)} down"}
 
 
 def radio_names(st: dict) -> str:
@@ -80,13 +82,13 @@ def radio_names(st: dict) -> str:
 
 def heard_line(x: dict) -> str:
     """Which radios heard a merged device or threat, loudest first."""
-    return " · ".join(f"{h['radio']}" + ("" if h.get("rssi") is None else f" {h['rssi']} dBm") for h in x["heard"])
+    return " · ".join(h["radio"] + ("" if h.get("rssi") is None else f" {h['rssi']} dBm") for h in x["heard"])
 
 
 def bluetooth(st: dict) -> dict:
     kinds, learning, error = st.get("kinds", []), st.get("learning", 0) > 0, st.get("error", "")
-    above = [k for k in kinds if k["above"]] if all("above" in k for k in kinds) else [
-        k for k in kinds if not learning and k["confidence"] != "low" and away(k) > k["normal"]]
+    above = [k for k in kinds
+             if k.get("above", not learning and k["confidence"] != "low" and away(k) > k["normal"])]
     if error:
         headline = {"severity": 3, "word": "SCANNER DOWN", "tone": "bad", "line": f"{error}; trying again every 30 s."}
     elif above:
@@ -128,7 +130,7 @@ def bluetooth(st: dict) -> dict:
             {"label": "Mode", "value": f"{-(-st['learning'] // 60)}m" if learning else "WATCH",
              "sub": "learning the house" if learning else "comparing to usual", "tone": "idle" if learning else "ok"},
         ],
-        "meta": "trackers and gadgets · last 2 min" + (f" · radios: {radio_names(st)}" if radio_names(st) else ""),
+        "meta": "trackers and gadgets · last 2 min" + (f" · radios: {names}" if (names := radio_names(st)) else ""),
         "columns": [{"label": "What"}, {"label": "Here", "num": True}, {"label": "Usual", "num": True}],
         "rows": rows,
         "empty": "Nothing of interest nearby.",

@@ -117,7 +117,11 @@ def band_plan(sharing: list[str], me: str) -> list[int]:
 def band_name(share: list[int]) -> str:
     if share == ALL_CHANNELS:
         return "2.4 and 5 GHz"
-    return "2.4 GHz" if set(share) <= set(CHANNELS_24) else "5 GHz" if set(share) <= set(CHANNELS_5) else "part"
+    if set(share) <= set(CHANNELS_24):
+        return "2.4 GHz"
+    if set(share) <= set(CHANNELS_5):
+        return "5 GHz"
+    return "part"
 
 
 def channel_of(freq: int) -> int:
@@ -621,7 +625,8 @@ class WifiWatch:
                 del self.threats[k]
             for k in [k for k, t in self.aps.items() if now - t > self.gone_seconds]:
                 del self.aps[k]
-            for k in [k for k in self._tokens if k not in self.aps and not any(t[1] == k for t in self.threats)]:
+            threatening = {k for _, k in self.threats}
+            for k in self._tokens.keys() - self.aps.keys() - threatening:
                 del self._tokens[k]
             for k in [k for k, m in self.moved.items() if now - m.last > self.gone_seconds]:
                 del self.moved[k]
@@ -781,7 +786,8 @@ def capturing_peers(url: str, timeout: float = 2) -> list[str]:
     return names
 
 
-def share_forever(watch: WifiWatch, url: str, every: float = 30, peers=capturing_peers) -> None:
+def share_forever(watch: WifiWatch, url: str, every: float = 30,
+                  peers: Callable[[str], list[str]] = capturing_peers) -> None:
     """Keep this radio's part of the band in step with who else is capturing."""
     while True:
         try:

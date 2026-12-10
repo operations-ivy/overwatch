@@ -54,7 +54,7 @@ def bt_states(*watches: Watch, now: float = 11) -> list[dict]:
     return [state_at(w, now) for w in watches]
 
 
-def state_at(w, now: float) -> dict:
+def state_at(w: Watch, now: float) -> dict:
     st = {"scanning": w.scanning, **w.get(now=now)}
     st["panel"] = w.panel(st)
     return st
@@ -175,6 +175,11 @@ class WifiMergeTests(unittest.TestCase):
         self.assertEqual(got["detail"], "an AP posing as Castle · AP 2")  # t1 is the merge's second AP
         self.assertNotIn("token", got)
 
+    def test_renumbering_an_alert_leaves_other_numbers_alone(self):
+        alert = {"kind": "twin", "at": 10, "detail": "after AP 70 · AP 7", "token": "t1", "ap": 7}
+        (got,) = merge.Merger().merge([wifi_state("bricktop", 6, "", alerts=[alert])], now=20)["alerts"]
+        self.assertEqual(got["detail"], "after AP 70 · AP 1")
+
 
 class BandPlanTests(unittest.TestCase):
     def test_alone_the_whole_band(self):
@@ -239,6 +244,7 @@ class PoolTests(unittest.TestCase):
         threading.Thread(target=self.relay.run, daemon=True).start()
 
     def latest(self, check, timeout=3):
+        feed: dict = {}
         deadline = time.time() + timeout
         while time.time() < deadline:
             feed = json.loads(self.hub.latest() or b"{}").get("feeds", [{}])[0]

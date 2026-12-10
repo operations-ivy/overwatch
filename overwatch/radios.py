@@ -17,14 +17,15 @@ from __future__ import annotations
 import os
 import socket
 import urllib.parse
+from collections.abc import Mapping
 
 
-def salt(env=os.environ) -> bytes | None:
+def salt(env: Mapping[str, str] = os.environ) -> bytes | None:
     """The shared salt, or None (each watch then draws its own)."""
     return env.get("OVERWATCH_SALT", "").encode() or None
 
 
-def name(env=os.environ) -> str:
+def name(env: Mapping[str, str] = os.environ) -> str:
     """This radio's name: its node, or the host outside Kubernetes."""
     return env.get("NODE_NAME") or socket.gethostname()
 
@@ -35,7 +36,7 @@ def addresses(url: str) -> set[str] | None:
     parts = urllib.parse.urlsplit(url)
     try:
         infos = socket.getaddrinfo(parts.hostname, parts.port or 80, type=socket.SOCK_STREAM)
-    except OSError:
+    except OSError:  # not resolvable now: the caller keeps what it has and asks again
         return None
     return {info[4][0] for info in infos}
 

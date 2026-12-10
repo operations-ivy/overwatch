@@ -17,13 +17,21 @@ A feed without a merge (UPnP: one pod) passes through as it is.
 
 from __future__ import annotations
 
+import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 
 from . import panel
 from .watch import NEAR
 
 ALERT_SECONDS = 300  # two radios' alerts this close, for the same thing, are one
+
+
+@dataclass
+class _Number:
+    n: int
+    used: float
 
 
 class Merger:
@@ -32,18 +40,21 @@ class Merger:
 
     def __init__(self, forget_seconds: float = 3600):
         self.forget_seconds = forget_seconds
-        self._numbers: dict[str, list] = {}  # token -> [n, last used]
+        self._numbers: dict[str, _Number] = {}  # token -> its number on the page
         self._last = 0
 
     def number(self, token: str, now: float) -> int:
         entry = self._numbers.get(token)
         if entry is None:
             self._last += 1
-            entry = self._numbers[token] = [self._last, now]
-        entry[1] = now
-        return entry[0]
+            entry = self._numbers[token] = _Number(self._last, now)
+        entry.used = now
+        return entry.n
 
-    def merge(self, states: list[dict], missing: list[str] = (), now: float | None = None) -> dict | None:
+    def _forget(self, now: float) -> None:
+        self._numbers = {t: e for t, e in self._numbers.items() if now - e.used <= self.forget_seconds}
+
+    def merge(self, states: list[dict], missing: Sequence[str] = (), now: float | None = None) -> dict | None:
         """The feed's state from every radio that answers (`states`, errors
         included) and the names of those that don't (`missing`)."""
         now = time.time() if now is None else now
@@ -55,13 +66,22 @@ class Merger:
         merged = MERGES[kind](self, states, now)
         merged["radios"] = radios(states, missing)
         merged["panel"] = PANELS[kind](merged)
-        for token in [t for t, (_, used) in self._numbers.items() if now - used > self.forget_seconds]:
-            del self._numbers[token]
+        self._forget(now)
         return merged
 
 
-def radios(states: list[dict], missing: list[str]) -> list[dict]:
-    out = [{"name": s.get("radio", ""), "state": "error" if s.get("error") else "ok", "text": s.get("error", "")}
+def name(s: dict) -> str:
+    return s.get("radio", "")
+
+
+def token_of(s: dict, x: dict) -> str:
+    """A device's or threat's token; a radio without one (an older image)
+    gets its own, so its finds still show, unmatched."""
+    return x.get("token") or f"{name(s)}/{x['n']}"
+
+
+def radios(states: list[dict], missing: Sequence[str]) -> list[dict]:
+    out = [{"name": name(s), "state": "error" if s.get("error") else "ok", "text": s.get("error", "")}
            for s in states]
     out += [{"name": name, "state": "missing", "text": "not answering"} for name in missing]
     return sorted(out, key=lambda r: r["name"])
@@ -77,17 +97,16 @@ def rssi(x: dict) -> int:
 
 def alerts(states: list[dict], same: Callable[[dict], tuple], merger: Merger, now: float) -> list[dict]:
     """Every radio's alerts, newest last, each once."""
-    every = sorted(({**a, "radio": s.get("radio", "")} for s in states for a in s.get("alerts", [])),
-                   key=lambda a: a["at"])
+    every = sorted(({**a, "radio": name(s)} for s in states for a in s.get("alerts", [])), key=lambda a: a["at"])
     out: list[dict] = []
     for a in every:
         if not any(same(b) == same(a) and a["at"] - b["at"] < ALERT_SECONDS for b in out):
             out.append(a)
-    for a in out:
-        token = a.pop("token", None)
-        if token and "ap" in a:  # the radio's own AP number, in its words: the merge's instead
+    for a in out:  # copies: the radios' own states are untouched
+        token, ap = a.pop("token", None), a.pop("ap", None)
+        if token and ap is not None:  # the radio's own AP number, in its words: the merge's instead
             n = merger.number(token, now)
-            a["detail"] = a.get("detail", "").replace(f"AP {a.pop('ap')}", f"AP {n}")
+            a["detail"] = re.sub(rf"\bAP {ap}\b", f"AP {n}", a.get("detail", ""))
     return out
 
 
@@ -101,12 +120,11 @@ def bluetooth(merger: Merger, states: list[dict], now: float) -> dict:
             into["normal"] = max(into["normal"], k.get("normal", 0))
             into["above"] = into["above"] or k.get("above", False)
             for d in k.get("devices", []):
-                token = d.get("token") or f"{s.get('radio', '')}/{d['n']}"
-                into["devices"].setdefault(token, []).append((s.get("radio", ""), d))
+                into["devices"].setdefault(token_of(s, d), []).append((name(s), d))
     merged = []
-    for kind in sorted(kinds):
-        k = kinds.pop(kind)
-        devices = sorted((device(merger, t, e, now) for t, e in k.pop("devices").items()), key=lambda d: -d["rssi"])
+    for _, k in sorted(kinds.items()):
+        found = k.pop("devices")
+        devices = sorted((device(merger, t, e, now) for t, e in found.items()), key=lambda d: -d["rssi"])
         merged.append(k | {
             "count": len(devices),
             "with_owner": sum(d.get("mode") == NEAR for d in devices),
@@ -146,8 +164,7 @@ def wifi(merger: Merger, states: list[dict], now: float) -> dict:
     threats: dict[tuple[str, str], list[tuple[str, dict]]] = {}
     for s in live:
         for t in s.get("threats", []):
-            token = t.get("token") or f"{s.get('radio', '')}/{t['n']}"
-            threats.setdefault((t["kind"], token), []).append((s.get("radio", ""), t))
+            threats.setdefault((t["kind"], token_of(s, t)), []).append((name(s), t))
     merged = []
     for (_, token), entries in threats.items():
         ts = [t for _, t in entries]
@@ -175,11 +192,11 @@ def wifi(merger: Merger, states: list[dict], now: float) -> dict:
                 friends[f["name"]] = f
     first = (live or states)[0]
     return {
-        "error": "" if live else states[0].get("error", ""),
+        "error": "" if live else first.get("error", ""),
         "scanning": any(s.get("scanning") for s in states),
         "channel": first.get("channel", 0),
-        "channels": [{"radio": s.get("radio", ""), "channel": s.get("channel", 0), "band": s.get("band", "")}
-                     for s in sorted(live, key=lambda s: s.get("radio", ""))],
+        "channels": [{"radio": name(s), "channel": s.get("channel", 0), "band": s.get("band", "")}
+                     for s in sorted(live, key=name)],
         "home": first.get("home", []),
         "aps": aps,
         "friends": sorted(friends.values(), key=lambda f: f["name"]),

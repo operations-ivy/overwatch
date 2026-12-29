@@ -25,7 +25,7 @@ spec:
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       nodeSelector:
-        kubernetes.io/hostname: bricktop
+        chuck.io/desktop: "true"
       # bricktop (amd64) is tainted chuck.io/amd64; the image is multi-arch.
       tolerations:
         - {key: chuck.io/amd64, operator: Exists, effect: NoSchedule}

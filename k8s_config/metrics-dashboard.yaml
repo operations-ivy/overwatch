@@ -34,7 +34,7 @@ data:
       "panels": [
         {
           "type": "row",
-          "title": "Bluetooth (the scanner on brick666)",
+          "title": "Bluetooth (the scanners)",
           "collapsed": false,
           "panels": [],
           "gridPos": {
@@ -738,7 +738,7 @@ data:
         },
         {
           "type": "row",
-          "title": "Wi-Fi (the watch on brick666's monitor dongle)",
+          "title": "Wi-Fi (the watch's monitor dongles)",
           "collapsed": false,
           "panels": [],
           "gridPos": {
@@ -2108,8 +2108,7 @@ data:
       "refresh": "1m",
       "schemaVersion": 41,
       "tags": [
-        "overwatch",
-        "brick666"
+        "overwatch"
       ],
       "templating": {
         "list": []

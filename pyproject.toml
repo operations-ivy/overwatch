@@ -7,7 +7,7 @@ packages = [{ include = "overwatch" }]
 
 [tool.poetry.dependencies]
 python = "^3.11"
-bleak = "^1.1.0"
+bleak = "^3.0.0"
 prometheus-client = "^0.22.0"
 # v0.3.0, by its commit. Poetry 2.1's own git client can't lock past brick-observe's annotated tags
 # ("'Tag' object has no attribute 'parents'"): lock with POETRY_SYSTEM_GIT_CLIENT=true.
